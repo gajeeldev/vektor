@@ -44,7 +44,7 @@ Solo hay un Vektor a la vez: si ya está abierto, el archivo o la captura se abr
 | Ventana | `2` | Clic en la ventana resaltada |
 | Zona (el inicial) | `3` | Arrastra un rectángulo |
 
-`Esc` o clic derecho cancelan. La captura aparece en miniatura en la esquina inferior derecha:
+`Esc` o clic derecho cancelan. Al capturar suena un obturador, al volumen del sistema. La captura aparece en miniatura en la esquina inferior derecha:
 
 - **Copiar** la lleva al portapapeles y cierra la miniatura.
 - **Editar** la abre con la flecha lista para anotar.
@@ -59,7 +59,7 @@ La miniatura se queda hasta que elijas algo. Una captura nueva sustituye a la an
 ./cargo.ps1 test
 ```
 
-Las que usan la pantalla real se piden aparte y ocupan el ratón unos segundos: `./cargo.ps1 test real_screen -- --ignored --test-threads=1` y lo mismo con `preview_buttons`.
+Las que usan la pantalla real o suenan se piden aparte: `./cargo.ps1 test '--' --ignored --test-threads=1`. Las comillas de `'--'` hacen falta en PowerShell.
 
 Las pruebas de video reproducen los archivos de `tests/media` y son sensibles al tiempo: pueden fallar si el equipo está muy cargado.
 
@@ -122,7 +122,7 @@ GitHub Actions compila, prueba el instalador y publica la versión. Para firmarl
 | `src/capture` | Captura, selector y vista previa con Win32 |
 | `src/video` | Reproductor |
 | `src/ui` | Vista e iconos |
-| `assets` | Icono y el script que lo genera (`python assets/icon.py`) |
+| `assets` | Icono y sonido, con los scripts que los generan (`icon.py` y `sound.py`) |
 | `installer` | Instalador (Inno Setup) y su prueba |
 | `src/app.rs` | Estado, acciones y atajos |
 

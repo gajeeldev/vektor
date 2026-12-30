@@ -9,6 +9,7 @@ use std::time::Duration;
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext};
@@ -41,8 +42,19 @@ pub fn take(mode: Mode) -> Result<Option<Img>, String> {
     unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let preview = preview::hide();
     let result = shoot(mode);
-    preview::settle(preview, matches!(result, Ok(Some(_))));
+    let taken = matches!(result, Ok(Some(_)));
+    if taken {
+        shutter();
+    }
+    preview::settle(preview, taken);
     result
+}
+
+/// El sonido de captura, al volumen del sistema. No espera a que termine.
+fn shutter() -> bool {
+    static SOUND: &[u8] = include_bytes!("../../assets/captura.wav");
+    // SAFETY: con SND_MEMORY el puntero es un WAV completo, y al ser estático dura lo que suene.
+    unsafe { PlaySoundW(SOUND.as_ptr().cast(), null_mut(), SND_MEMORY | SND_ASYNC | SND_NODEFAULT) != 0 }
 }
 
 fn shoot(mode: Mode) -> Result<Option<Img>, String> {
@@ -243,6 +255,13 @@ mod tests {
         assert_eq!((img.w, img.h), (2, 2));
         assert_eq!(&img.rgba[..8], &[200, 100, 4, 255, 200, 100, 5, 255]);
         assert!(s.image([10, 0, 20, 2]).is_err());
+    }
+
+    #[test]
+    #[ignore = "suena"]
+    fn the_shutter_plays() {
+        assert!(shutter());
+        sleep(Duration::from_millis(400));
     }
 
     /// Usa la pantalla real y muestra el selector un instante: `cargo test -- --ignored`.

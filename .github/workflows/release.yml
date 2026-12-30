@@ -32,7 +32,7 @@ jobs:
 
       # Windows Server no trae los códecs de video, así que esas pruebas se saltan aquí.
       - name: Probar
-        run: ./cargo.ps1 test --locked -- --skip plays_
+        run: ./cargo.ps1 test --locked '--' --skip plays_
 
       - name: Compilar
         run: ./cargo.ps1 build --release --locked

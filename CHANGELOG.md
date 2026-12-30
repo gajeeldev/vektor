@@ -9,7 +9,7 @@ Primera versión pública.
 - **Visor:** PNG, JPG, WebP, GIF (primer fotograma) y BMP, con zoom y recorrido de la carpeta.
 - **Video:** MP4, MKV y WebM con los códecs de Windows.
 - **Anotación:** recorte, texto, rectángulo, elipse, flecha y línea, con deshacer y rehacer.
-- **Captura:** `Ctrl+Impr Pant` elige pantalla, ventana o zona, y una miniatura permite copiar o editar.
+- **Captura:** `Ctrl+Impr Pant` elige pantalla, ventana o zona, suena un obturador y una miniatura permite copiar o editar.
 - **Instalador:** para el usuario actual, sin permisos de administrador.
 
 El instalador no lleva firma digital. Si Windows muestra «Windows protegió su PC», pulsa **Más información** y **Ejecutar de todas formas**.
