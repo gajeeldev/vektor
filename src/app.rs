@@ -13,6 +13,7 @@ use crate::capture::{self, Choice, Mode, Shot};
 use crate::core::folder;
 use crate::core::history::History;
 use crate::core::image::{self, Img};
+use crate::prefs::{self, Prefs};
 use crate::update::{self, Ready, Reopen};
 use crate::video::Video;
 use crate::viewer::Viewport;
@@ -85,10 +86,20 @@ enum Job {
     Saved { path: PathBuf, load: u64, rev: u64, result: Result<(), String> },
     Shot(Result<Option<Shot>, String>),
     Preview(Shot, Choice),
+    AutoSaved(Result<(), String>),
     /// Una búsqueda de versiones, y si la pidió el usuario.
     Checked(Result<Option<Ready>, String>, bool),
     /// El instalador terminó y este Vektor sigue aquí: algo salió mal.
     NotUpdated(Result<(), String>),
+}
+
+/// La última búsqueda de versiones que pidió el usuario.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Search {
+    Idle,
+    Running,
+    Latest,
+    Failed(String),
 }
 
 pub struct Vektor {
@@ -119,6 +130,12 @@ pub struct Vektor {
     /// Versión nueva lista para instalar, y si se enseña el aviso.
     pub update: Option<Ready>,
     pub offer: bool,
+    pub search: Search,
+    /// El panel de Configuración está abierto.
+    pub settings: bool,
+    pub prefs: Prefs,
+    /// Vektor arranca con Windows. Se consulta al abrir Configuración.
+    pub startup: bool,
     updating: bool,
     /// Nombre de la captura abierta, mientras no se guarde.
     shot: String,
@@ -162,6 +179,10 @@ impl Vektor {
             window: true,
             update: None,
             offer: false,
+            search: Search::Idle,
+            settings: false,
+            prefs: Prefs::default(),
+            startup: false,
             updating: false,
             shot: String::new(),
             previews: 0,
@@ -196,7 +217,6 @@ impl Vektor {
 
     pub fn loading(&self) -> bool { self.loading }
 
-    #[cfg(test)]
     pub fn updating(&self) -> bool { self.updating }
 
     pub fn title(&self) -> String {
@@ -280,13 +300,19 @@ impl Vektor {
                 self.install(Reopen::Window);
                 self.say("Actualizando Vektor…", tx);
             }
-            Intent::Shot(Shot { img, name }, tool) => {
+            Intent::Shot(Shot { img, name, saved }, tool) => {
                 self.shot = name;
+                self.settings = false;
                 self.load += 1;
                 self.loading = false;
                 self.reset_view();
-                (self.path, self.files) = (None, vec![]);
-                self.media = Media::Picture(Box::new(Picture::new(img, false)));
+                self.media = Media::Picture(Box::new(Picture::new(img, saved.is_some())));
+                self.files = saved.iter().cloned().collect();
+                if let Some(path) = saved.clone() {
+                    let load = self.load;
+                    self.spawn(move || Job::Files(load, folder::siblings(&path)));
+                }
+                self.path = saved;
                 self.tool = tool;
                 tx.set_title(self.title());
             }
@@ -300,6 +326,7 @@ impl Vektor {
         self.reset_view();
         (self.media, self.path, self.files) = (Media::Empty, None, vec![]);
         self.status = None;
+        self.settings = false;
         tx.set_title(self.title());
         self.window = false;
         self.install_if_idle();
@@ -307,28 +334,70 @@ impl Vektor {
 
     // --- Actualizar ---
 
-    /// Busca una versión nueva porque se pidió desde la bandeja.
-    pub fn check_update(&mut self, tx: &mut Tx) {
+    /// Abre Configuración, también desde la bandeja.
+    pub fn open_settings(&mut self) {
         self.show();
-        if !update::installed() {
-            return self.say("Esta copia no se actualiza sola: no la puso el instalador", tx);
+        self.commit_text();
+        self.settings = true;
+        self.startup = prefs::startup();
+        if self.search != Search::Running {
+            self.search = Search::Idle;
         }
-        self.say("Buscando actualizaciones…", tx);
+    }
+
+    pub fn set_startup(&mut self, on: bool, tx: &mut Tx) {
+        if let Err(e) = prefs::set_startup(on) {
+            self.say(format!("No se pudo cambiar el inicio con Windows: {e}"), tx);
+        }
+        self.startup = prefs::startup();
+    }
+
+    /// Cambia una preferencia y la guarda.
+    pub fn prefer(&mut self, tx: &mut Tx, change: impl FnOnce(&mut Prefs)) {
+        change(&mut self.prefs);
+        if let Err(e) = self.prefs.save() {
+            self.say(format!("No se pudo guardar la configuración: {e}"), tx);
+        }
+    }
+
+    /// Pregunta en qué carpeta guardar las capturas.
+    pub fn choose_shot_folder(&mut self, tx: &mut Tx) {
+        let directory = Some(self.prefs.folder.clone()).filter(|f| f.is_dir());
+        let options = FileDialogOptions { title: "Carpeta de las capturas".into(), directory, ..FileDialogOptions::new() };
+        tx.open_folder(options, |s: &mut Vektor, answer, tx| match answer {
+            Ok(Some(folder)) => s.prefer(tx, |p| p.folder = folder),
+            Ok(None) => {}
+            Err(e) => s.say(format!("No se pudo abrir el diálogo: {e}"), tx),
+        });
+    }
+
+    /// Busca una versión nueva porque se pidió. El resultado se ve en Configuración.
+    pub fn check_update(&mut self) {
+        if self.search == Search::Running {
+            return;
+        }
+        if !update::installed() {
+            self.search = Search::Failed("Esta copia no se actualiza sola: no la puso el instalador".into());
+            return;
+        }
+        self.search = Search::Running;
         self.spawn(|| Job::Checked(update::check(), true));
     }
 
-    pub fn checked(&mut self, result: Result<Option<Ready>, String>, asked: bool, tx: &mut Tx) {
-        match result {
-            Ok(Some(ready)) => {
-                // Un «Más tarde» vale para esa versión.
-                self.offer |= asked || self.update.as_ref() != Some(&ready);
-                self.update = Some(ready);
-                self.install_if_idle();
-            }
-            Ok(None) if asked => self.say(format!("Vektor {} es la última versión", update::CURRENT), tx),
-            Err(e) if asked => self.say(format!("No se pudo buscar actualizaciones: {e}"), tx),
-            // Sin conexión, por ejemplo: ya se volverá a intentar.
-            _ => {}
+    pub fn checked(&mut self, result: Result<Option<Ready>, String>, asked: bool) {
+        if asked {
+            self.search = match &result {
+                Ok(Some(_)) => Search::Idle,
+                Ok(None) => Search::Latest,
+                Err(e) => Search::Failed(format!("No se pudo buscar: {e}")),
+            };
+        }
+        // Sin conexión, por ejemplo, ya se volverá a intentar.
+        if let Ok(Some(ready)) = result {
+            // Un «Más tarde» vale para esa versión.
+            self.offer |= self.update.as_ref() != Some(&ready);
+            self.update = Some(ready);
+            self.install_if_idle();
         }
     }
 
@@ -599,7 +668,8 @@ impl Vektor {
     pub fn capture(&mut self, mode: Mode, _: &mut Tx) {
         if !self.capturing {
             self.capturing = true;
-            self.spawn(move || Job::Shot(capture::take(mode)));
+            let sound = self.prefs.sound;
+            self.spawn(move || Job::Shot(capture::take(mode, sound)));
         }
     }
 
@@ -649,6 +719,7 @@ impl Vektor {
             's' if shift => self.save_as(tx),
             's' => self.save(tx),
             'c' => self.copy(tx),
+            ',' => self.open_settings(),
             'z' => self.undo(shift),
             'y' => self.undo(true),
             '0' => self.viewport.fit(),
@@ -714,6 +785,12 @@ pub fn on_key(s: &mut Vektor, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.pending.is_some() {
         if ev.key == Key::Escape {
             s.pending = None;
+        }
+        return ev.key == Key::Escape;
+    }
+    if s.settings {
+        if ev.key == Key::Escape {
+            s.settings = false;
         }
         return ev.key == Key::Escape;
     }
@@ -841,10 +918,23 @@ fn finish(s: &mut Vektor, job: Job, tx: &mut Tx) {
             s.capturing = false;
             capture::bring_back();
             match result {
-                Ok(Some(shot)) => {
+                Ok(Some(mut shot)) => {
                     s.previews += 1;
+                    // La miniatura no espera al disco, pero lo que se elija en ella sí.
+                    let (done, saved) = std::sync::mpsc::channel();
+                    if s.prefs.auto_save {
+                        let (folder, name, img) = (s.prefs.folder.clone(), shot.name.clone(), shot.img.clone());
+                        s.spawn(move || {
+                            let result = keep(&folder, &name, &img);
+                            let _ = done.send(result.clone().ok());
+                            Job::AutoSaved(result.map(drop))
+                        });
+                    } else {
+                        drop(done);
+                    }
                     s.spawn(move || {
                         let choice = capture::preview(shot.img.clone());
+                        shot.saved = saved.recv().ok().flatten();
                         Job::Preview(shot, choice)
                     });
                 }
@@ -859,7 +949,12 @@ fn finish(s: &mut Vektor, job: Job, tx: &mut Tx) {
             s.previews -= 1;
             s.install_if_idle();
         }
-        Job::Checked(result, asked) => s.checked(result, asked, tx),
+        Job::AutoSaved(Ok(())) => {}
+        Job::AutoSaved(Err(e)) => {
+            s.show();
+            s.say(format!("No se pudo guardar la captura: {e}"), tx);
+        }
+        Job::Checked(result, asked) => s.checked(result, asked),
         Job::NotUpdated(result) => {
             // Se olvida hasta la próxima búsqueda, para no insistir en bucle.
             (s.updating, s.update) = (false, None);
@@ -874,4 +969,11 @@ fn finish(s: &mut Vektor, job: Job, tx: &mut Tx) {
             s.request(Intent::Shot(shot, if choice == Choice::Edit { Tool::Arrow } else { Tool::Pan }), tx);
         }
     }
+}
+
+/// Guarda una captura con un nombre que no pise ningún archivo.
+pub fn keep(folder: &Path, name: &str, img: &Img) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    let path = prefs::free_path(folder, name);
+    image::save(&path, img.w, img.h, &img.rgba).map(|()| path)
 }

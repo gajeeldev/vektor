@@ -291,7 +291,7 @@ fn closing_the_window_asks_and_then_lets_go() {
 fn preview_choice_opens_with_its_tool() {
     let mut rt = start(None);
     for tool in [Tool::Pan, Tool::Arrow] {
-        rt.state.run(app::Intent::Shot(Shot { img: white(40, 30), name: "2026-12-30 10-15-42 Paint".into() }, tool), &mut rune::Tx::default());
+        rt.state.run(app::Intent::Shot(Shot { img: white(40, 30), name: "2026-12-30 10-15-42 Paint".into(), saved: None }, tool), &mut rune::Tx::default());
         assert!(rt.state.tool == tool && rt.state.dirty());
     }
 }
@@ -300,12 +300,12 @@ fn preview_choice_opens_with_its_tool() {
 fn updates_wait_for_the_window() {
     let mut rt = start(Some(white(400, 300)));
     let mut tx = rune::Tx::default();
-    rt.state.checked(Ok(Some(Ready::fake())), false, &mut tx);
+    rt.state.checked(Ok(Some(Ready::fake())), false);
     assert!(rt.state.offer && !rt.state.updating(), "con la ventana abierta solo avisa");
     rt.state.offer = false;
-    rt.state.checked(Ok(Some(Ready::fake())), false, &mut tx);
+    rt.state.checked(Ok(Some(Ready::fake())), false);
     assert!(!rt.state.offer, "«Más tarde» no vuelve a preguntar");
-    rt.state.checked(Err("sin red".into()), false, &mut tx);
+    rt.state.checked(Err("sin red".into()), false);
     assert!(rt.state.status.is_none(), "un fallo automático no molesta");
     rt.state.request(app::Intent::Update, &mut tx);
     assert!(rt.state.pending.is_some() && !rt.state.updating(), "no se pierden cambios");
@@ -323,4 +323,53 @@ fn the_viewer_copies_at_once() {
     key(&mut rt, Key::Command('c'));
     let mut copy = rt.take_copy_request().expect("Ctrl+C pide copiar");
     assert!(copy.encode_image().is_ok());
+}
+
+#[test]
+fn settings_show_the_version_search() {
+    let mut rt = start(Some(white(400, 300)));
+    key(&mut rt, Key::Command(','));
+    assert!(rt.state.settings);
+    // La copia de las pruebas no la puso el instalador.
+    rt.state.check_update();
+    assert!(matches!(rt.state.search, app::Search::Failed(_)));
+    rt.state.checked(Ok(None), true);
+    assert!(rt.state.search == app::Search::Latest);
+    rt.state.checked(Err("sin red".into()), false);
+    assert!(rt.state.search == app::Search::Latest, "la búsqueda automática no cambia lo que se lee");
+    letter(&mut rt, "r");
+    assert!(rt.state.tool == Tool::Pan, "los atajos no actúan detrás del panel");
+    frames(&mut rt, 2);
+    key(&mut rt, Key::Escape);
+    assert!(!rt.state.settings);
+}
+
+#[test]
+fn a_kept_shot_opens_as_its_file() {
+    let dir = std::env::temp_dir().join(format!("vektor-kept-{}", std::process::id()));
+    let path = app::keep(&dir.join("nueva"), "2026-12-30 10-15-42 Paint", &white(40, 30)).unwrap();
+    let mut rt = start(None);
+    let shot = Shot { img: white(40, 30), name: "x".into(), saved: Some(path.clone()) };
+    rt.state.run(app::Intent::Shot(shot, Tool::Arrow), &mut rune::Tx::default());
+    assert!(!rt.state.dirty(), "ya está guardada");
+    assert_eq!(rt.state.path.as_ref(), Some(&path));
+    assert_eq!(image::load(&path).unwrap().w, 40);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn settings_switches_change_what_they_say() {
+    let mut rt = start(None);
+    key(&mut rt, Key::Command(','));
+    assert!(rt.state.prefs.sound && !rt.state.prefs.auto_save, "de serie suena y no escribe archivos");
+    // El de inicio con Windows no se pulsa: cambiaría el equipo de quien prueba.
+    rt.click("sound");
+    rt.click("auto-save");
+    frames(&mut rt, 2);
+    assert!(!rt.state.prefs.sound && rt.state.prefs.auto_save && rt.state.status.is_none());
+    rt.click("settings-update");
+    assert!(matches!(rt.state.search, app::Search::Failed(_)));
+    frames(&mut rt, 2);
+    rt.click("settings-close");
+    assert!(!rt.state.settings);
 }

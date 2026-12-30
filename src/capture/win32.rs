@@ -1,4 +1,4 @@
-//! Captura y ventanas propias con Win32. El código `unsafe` de Vektor está aquí y en `update`.
+//! Captura y ventanas propias con Win32. El código `unsafe` de Vektor está aquí, en `prefs` y en `update`.
 
 use std::ptr::{null, null_mut};
 use std::sync::Mutex;
@@ -39,14 +39,14 @@ struct Screen {
     bgra: Vec<u8>,
 }
 
-pub fn take(mode: Mode) -> Result<Option<Shot>, String> {
+pub fn take(mode: Mode, sound: bool) -> Result<Option<Shot>, String> {
     let Ok(_guard) = BUSY.try_lock() else { return Ok(None) };
     // SAFETY: afecta solo a este hilo; sin esto las coordenadas saldrían escaladas.
     unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let preview = preview::hide();
     let result = shoot(mode);
     let taken = matches!(result, Ok(Some(_)));
-    if taken {
+    if taken && sound {
         shutter();
     }
     preview::settle(preview, taken);
@@ -69,7 +69,7 @@ fn shoot(mode: Mode) -> Result<Option<Shot>, String> {
         // Hasta que acabe la animación y Windows active la ventana siguiente.
         sleep(Duration::from_millis(400));
     }
-    let shot = |img: Img, what: &str| Ok(Some(Shot { img, name: name::dated(what) }));
+    let shot = |img: Img, what: &str| Ok(Some(Shot { img, name: name::dated(what), saved: None }));
     match mode {
         Mode::Full => shot(grab_all()?.image([0, 0, i32::MAX, i32::MAX])?, "Pantalla"),
         Mode::Window => {
@@ -282,14 +282,14 @@ mod tests {
     #[ignore = "usa la pantalla real"]
     fn captures_the_real_screen() {
         let varied = |img: &Img| img.rgba.chunks_exact(4).any(|p| p != &img.rgba[..4]);
-        let Shot { img: full, name } = take(Mode::Full).unwrap().unwrap();
+        let Shot { img: full, name, .. } = take(Mode::Full, false).unwrap().unwrap();
         assert!(name.ends_with(" Pantalla"));
         // SAFETY: consultas sin argumentos con punteros.
         let size = unsafe { (GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN)) };
         assert_eq!((full.w as i32, full.h as i32), size);
         assert!(varied(&full), "la captura sale de un solo color");
 
-        let Shot { img: window, name: active } = take(Mode::Window).unwrap().unwrap();
+        let Shot { img: window, name: active, .. } = take(Mode::Window, false).unwrap().unwrap();
         assert!(window.w <= full.w && window.h <= full.h && varied(&window));
 
         // SAFETY: consulta sin punteros.
@@ -333,7 +333,7 @@ mod tests {
 
     fn pick(messages: Vec<(u32, usize, i32, i32)>) -> Option<Img> {
         post("VektorSelect", messages);
-        take(Mode::Select).unwrap().map(|s| {
+        take(Mode::Select, false).unwrap().map(|s| {
             println!("nombre: {}", s.name);
             s.img
         })
@@ -360,7 +360,7 @@ mod tests {
         sleep(Duration::from_millis(400));
         assert!(pick(vec![(WM_KEYDOWN, VK_ESCAPE as usize, 0, 0)]).is_none());
         assert!(!first.is_finished(), "cancelar no pierde la captura anterior");
-        assert!(take(Mode::Full).unwrap().is_some());
+        assert!(take(Mode::Full, false).unwrap().is_some());
         assert_eq!(first.join().unwrap(), Choice::Dismiss);
     }
 }

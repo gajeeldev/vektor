@@ -6,6 +6,7 @@ mod annotate;
 mod app;
 mod capture;
 mod core;
+mod prefs;
 mod ui;
 mod update;
 mod video;
@@ -124,6 +125,7 @@ fn main() {
     app.handle().update(move |s, tx| {
         s.app = Some(handle);
         s.window = !windowless;
+        s.prefs = prefs::Prefs::load();
         if let Some(mode) = capture {
             s.capture(mode, tx);
         }
@@ -143,7 +145,7 @@ fn watch(app: AppHandle<Vektor>) {
             let result = update::check();
             // Al arrancar con Windows la red puede tardar.
             let minutes = if result.is_err() { 10 } else { 6 * 60 };
-            app.update(move |s, tx| s.checked(result, false, tx));
+            app.update(move |s, _| s.checked(result, false));
             std::thread::sleep(Duration::from_secs(minutes * 60));
         }
     });
@@ -162,7 +164,8 @@ fn tray(app: AppHandle<Vektor>) -> Option<Tray> {
         item("window", "Ventana activa (Alt+Impr Pant)"),
         item("full", "Todas las pantallas (Impr Pant)"),
         TrayItem::Separator,
-        item("update", &format!("Buscar actualizaciones ({})", update::CURRENT)),
+        item("settings", "Configuración…"),
+        item("update", "Buscar actualizaciones"),
         item("quit", "Salir"),
     ];
     let spec = TraySpec::new(ID, "Vektor", icon).tooltip("Vektor: Ctrl+Impr Pant para capturar").menu(menu);
@@ -170,7 +173,11 @@ fn tray(app: AppHandle<Vektor>) -> Option<Tray> {
         TrayEvent::Activate { .. } => app.update(|s, _| s.show()),
         TrayEvent::Menu(id) => app.update(move |s, tx| match (id.as_str(), Mode::parse(&id)) {
             (_, Some(mode)) => s.capture(mode, tx),
-            ("update", _) => s.check_update(tx),
+            ("settings", _) => s.open_settings(),
+            ("update", _) => {
+                s.open_settings();
+                s.check_update();
+            }
             ("quit", _) => quit(s, tx),
             _ => s.show(),
         }),

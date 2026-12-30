@@ -1,6 +1,8 @@
 //! Captura de pantalla. En Windows usa GDI, con ventanas propias para elegir qué
 //! capturar y para la vista previa.
 
+use std::path::PathBuf;
+
 use crate::core::image::Img;
 
 #[cfg(windows)]
@@ -20,6 +22,8 @@ pub enum Mode {
 pub struct Shot {
     pub img: Img,
     pub name: String,
+    /// Dónde se guardó sola, si esa opción está activa.
+    pub saved: Option<PathBuf>,
 }
 
 /// Lo que se hizo con la vista previa. Copiar no sale de ella.
@@ -44,10 +48,10 @@ impl Mode {
 /// Bloquea hasta tener la captura, así que se llama desde un hilo propio. `Ok(None)` si se
 /// cancela. Si Vektor está delante, se minimiza mientras tanto.
 #[cfg(windows)]
-pub fn take(mode: Mode) -> Result<Option<Shot>, String> { win32::take(mode) }
+pub fn take(mode: Mode, sound: bool) -> Result<Option<Shot>, String> { win32::take(mode, sound) }
 
 #[cfg(not(windows))]
-pub fn take(_: Mode) -> Result<Option<Shot>, String> { Err("la captura solo está disponible en Windows".into()) }
+pub fn take(_: Mode, _: bool) -> Result<Option<Shot>, String> { Err("la captura solo está disponible en Windows".into()) }
 
 /// Enseña la captura en una esquina y bloquea hasta que se elija algo, en un hilo propio.
 #[cfg(windows)]

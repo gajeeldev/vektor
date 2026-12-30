@@ -1,6 +1,7 @@
 //! La vista: lienzo, barra de herramientas, controles de video y avisos.
 
 mod icons;
+mod settings;
 
 use rune::tok::{self, Theme, TextStyle, type_};
 use rune::{Color, Cursor, Cx, Drag, El, LineCap, Phase, PointerButton, PointerEvent, Shape, Spring, SurfaceFit, Transition, Tx, WheelEvent};
@@ -52,11 +53,14 @@ pub fn view(s: &Vektor, cx: &mut Cx<Vektor>) -> El {
     } else if s.loading() {
         root = root.child(notice("Abriendo…", &t).absolute(16.0, 16.0));
     }
-    if let Some(ready) = s.update.as_ref().filter(|_| s.offer && !full) {
+    if let Some(ready) = s.update.as_ref().filter(|_| s.offer && !full && !s.settings) {
         root = root.child(offer(&ready.version, &t).absolute((w - 436.0).max(8.0), 16.0));
     }
     if s.drop_hover {
         root = root.child(el().size(w, h).absolute(0.0, 0.0).border(3.0, Color::srgb(ACCENT)).inert());
+    }
+    if s.settings {
+        root = root.child(settings::panel(s, &t, w, h));
     }
     if s.pending.is_some() {
         root = root.child(unsaved(&t, w, h));
@@ -326,6 +330,7 @@ fn toolbar(s: &Vektor, t: &Theme, width: f32) -> El {
         .child(done_button(button("save", icons::SAVE, "Guardar (Ctrl+S)", false, editable, t, |s, tx| s.save(tx)), s.just(Done::Save)))
         .child(divider(t))
         .child(button("shot", icons::REGION, "Capturar pantalla, ventana o zona (Ctrl+Impr Pant)", false, true, t, |s, tx| s.capture(Mode::Select, tx)))
+        .child(button("settings", icons::SETTINGS, "Configuración (Ctrl+,)", false, true, t, |s, _| s.open_settings()))
 }
 
 fn resize(s: &mut Vektor, is_text: bool, up: bool) {
@@ -415,7 +420,7 @@ fn video_controls(s: &Vektor, v: &Video, t: &Theme, stage: [f32; 2]) -> El {
     let playing = v.player.is_playing();
     let silent = s.muted || s.volume == 0.0;
     let many = s.files.len() > 1;
-    let seek = slider("seek", "Posición", (width - 464.0).max(80.0), at, |s, f, phase| {
+    let seek = slider("seek", "Posición", (width - 502.0).max(80.0), at, |s, f, phase| {
         if let Some(v) = s.video_mut() {
             let target = f64::from(f) * v.duration();
             v.scrub = (phase != Phase::Up).then_some(target);
@@ -439,5 +444,6 @@ fn video_controls(s: &Vektor, v: &Video, t: &Theme, stage: [f32; 2]) -> El {
         .child(button("mute", if silent { icons::MUTE } else { icons::SOUND }, "Silenciar (M)", false, true, t, |s, _| s.toggle_mute()))
         .child(slider("volume", "Volumen", 80.0, if silent { 0.0 } else { s.volume }, |s, f, _| s.set_volume(f)))
         .child(button("v-open", icons::OPEN, "Abrir (Ctrl+O)", false, true, t, |s, tx| s.open_dialog(tx)))
+        .child(button("v-settings", icons::SETTINGS, "Configuración (Ctrl+,)", false, true, t, |s, _| s.open_settings()))
         .child(button("full", icons::FULL, "Pantalla completa (F)", false, true, t, |_, tx| tx.toggle_full_screen()))
 }

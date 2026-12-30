@@ -51,7 +51,10 @@ Name: "{autodesktop}\Vektor"; Filename: "{app}\vektor.exe"; Tasks: desktopicon
 ; "Abrir con" y Configuración > Aplicaciones predeterminadas. No cambia ninguna asociación por su cuenta.
 #define Capabilities "Software\Vektor\Capabilities"
 [Registry]
-Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Vektor"; ValueData: """{app}\vektor.exe"" --background"; Tasks: startup; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Vektor"; ValueData: """{app}\vektor.exe"" --background"; Tasks: startup; Check: not Updating
+Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Vektor"; Tasks: not startup; Check: not Updating; Flags: deletevalue
+; Se puede activar después en Configuración, así que se borra al desinstalar en cualquier caso.
+Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Vektor"; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Vektor.Media"; ValueType: string; ValueData: "Archivo multimedia"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Vektor.Media\DefaultIcon"; ValueType: string; ValueData: "{app}\vektor.exe,0"
 Root: HKA; Subkey: "Software\Classes\Vektor.Media\shell\open\command"; ValueType: string; ValueData: """{app}\vektor.exe"" ""%1"""
@@ -78,9 +81,32 @@ Filename: "{app}\vektor.exe"; Parameters: "--background"; Flags: nowait; Check: 
 const
   StillOpen = 'Vektor sigue abierto. Si tiene cambios sin guardar, guárdalos o descártalos, y vuelve a intentarlo.';
 
+var
+  TasksSynced: Boolean;
+
 function Reopens(How: String): Boolean;
 begin
   Result := WizardSilent and (ExpandConstant('{param:RELAUNCH|}') = How);
+end;
+
+{ Vektor se actualiza solo: manda lo elegido en Configuración, no las casillas de la primera vez. }
+function Updating: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:RELAUNCH|}') <> '');
+end;
+
+{ Al reinstalar a mano, la casilla enseña si ahora arranca con Windows. }
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpSelectTasks) and not TasksSynced then
+  begin
+    TasksSynced := True;
+    if RegKeyExists(HKEY_AUTO, 'Software\Vektor') then
+      if RegValueExists(HKEY_AUTO, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Vektor') then
+        WizardSelectTasks('startup')
+      else
+        WizardSelectTasks('!startup');
+  end;
 end;
 
 function InUse(Path: String): Boolean;

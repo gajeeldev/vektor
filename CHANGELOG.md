@@ -2,6 +2,15 @@
 
 Vektor usa [versionado semántico](https://semver.org/lang/es/).
 
+## 0.3.0 (2026-12-30)
+
+- **Configuración:** panel nuevo con la versión instalada y el botón para buscar actualizaciones. Se abre con `Ctrl+,`, desde la barra o desde la bandeja.
+- **Iniciar con Windows** se activa o se quita ahí, sin volver al instalador.
+- **Guardar automáticamente:** cada captura va a la carpeta que elijas. De serie está desactivado.
+- **Sonido al capturar** se puede quitar.
+
+El instalador no lleva firma digital. Si Windows muestra «Windows protegió su PC», pulsa **Más información** y **Ejecutar de todas formas**.
+
 ## 0.2.0 (2026-12-30)
 
 - **Actualizaciones automáticas:** Vektor busca versiones nuevas al abrirse y cada seis horas, las descarga y comprueba que llegaron completas. Con la ventana abierta avisa y espera; en la bandeja se instalan solas.

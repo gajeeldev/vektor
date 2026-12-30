@@ -29,6 +29,8 @@ Assert 'aparece en Aplicaciones instaladas' ((Get-Entry).DisplayVersion -eq $Ver
 Assert 'arranca con Windows' ((Get-ItemProperty $run).Vektor -eq "`"$exe`" --background")
 Assert 'Abrir con' ($null -ne (Get-ItemProperty 'HKCU:\Software\Classes\.png\OpenWithProgids').'Vektor.Media')
 
+# Como si se quitara en Configuración: la actualización debe respetarlo.
+Remove-ItemProperty $run -Name Vektor
 $app = Start-Process $exe -ArgumentList '--background' -PassThru
 Start-Sleep 5
 Assert 'sigue en segundo plano' (-not $app.HasExited)
@@ -36,7 +38,9 @@ Assert 'actualiza con Vektor abierto' ((Invoke-Setup $setup '/RELAUNCH=backgroun
 Assert 'y lo cierra antes' $app.WaitForExit(5000)
 Start-Sleep 3
 Assert 'y lo vuelve a abrir' (@(Get-Process vektor -ErrorAction SilentlyContinue).Count -eq 1)
-Assert 'conserva el arranque con Windows' ($null -ne (Get-ItemProperty $run).Vektor)
+Assert 'respeta que no arranque con Windows' ($null -eq (Get-ItemProperty $run).Vektor)
+# Y como si se activara ahí: al desinstalar no debe quedar.
+Set-ItemProperty $run -Name Vektor -Value "`"$exe`" --background"
 
 Assert 'desinstala' ((Invoke-Setup "$dir\unins000.exe") -eq 0)
 foreach ($i in 1..50) { if (Test-Path $dir) { Start-Sleep -Milliseconds 200 } }

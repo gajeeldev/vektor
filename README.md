@@ -12,7 +12,7 @@ Se desinstala desde **Configuración > Aplicaciones > Aplicaciones instaladas**.
 
 ### Actualizaciones
 
-Vektor busca una versión nueva al abrirse y cada seis horas, la descarga de GitHub y comprueba su suma SHA-256. Con la ventana abierta pregunta antes de instalar, y con **Más tarde** lo hace al cerrarla. En la bandeja se instala sola y vuelve a la bandeja. Para buscarla al momento, clic derecho en su icono y **Buscar actualizaciones**.
+Vektor busca una versión nueva al abrirse y cada seis horas, la descarga de GitHub y comprueba su suma SHA-256. Con la ventana abierta pregunta antes de instalar, y con **Más tarde** lo hace al cerrarla. En la bandeja se instala sola y vuelve a la bandeja. Para buscarla al momento, abre **Configuración** (`Ctrl+,`, o clic derecho en su icono), donde también se ve la versión instalada.
 
 Solo se actualizan las copias puestas por el instalador, desde la 0.2.0. La suma detecta descargas dañadas, no sustituye a una firma digital.
 
@@ -56,7 +56,7 @@ Los botones de arriba, o las teclas `1`, `2` y `3`, lo limitan a pantallas, vent
 - **Clic en la imagen** la abre en el visor.
 - **×** la descarta.
 
-La miniatura se queda hasta que elijas algo. Una captura nueva sustituye a la anterior, que se pierde si no la habías copiado o abierto.
+La miniatura se queda hasta que elijas algo. Una captura nueva sustituye a la anterior, que se pierde si no la habías copiado o abierto, salvo que actives **Guardar automáticamente**.
 
 Al guardarla, Vektor propone un nombre con la fecha y la hora, y de qué es:
 
@@ -66,6 +66,15 @@ Al guardarla, Vektor propone un nombre con la fecha y la hora, y de qué es:
 | Carpeta del Explorador | `2026-12-30 10-15-42 Fotos` |
 | Zona | `2026-12-30 10-15-42 zorro-azul`, con dos palabras al azar |
 | Pantalla | `2026-12-30 10-15-42 Pantalla` |
+
+## Configuración
+
+Se abre con `Ctrl+,`, desde la barra o desde la bandeja. Lo elegido se conserva al actualizar.
+
+- **Iniciar con Windows:** Vektor arranca en la bandeja.
+- **Guardar automáticamente:** cada captura se guarda en PNG en una carpeta, de serie `Imágenes\Vektor`. Está desactivado de serie.
+- **Sonido al capturar.**
+- **Versión** y búsqueda de actualizaciones.
 
 ## Probar
 
@@ -93,6 +102,7 @@ Las pruebas de video reproducen los archivos de `tests/media` y son sensibles al
 | `Ctrl+Z` / `Ctrl+Y` | Deshacer / rehacer |
 | `Ctrl+C` | Copiar la imagen con sus anotaciones |
 | `Ctrl+S` / `Ctrl+Mayús+S` | Guardar / guardar como |
+| `Ctrl+,` | Configuración |
 
 En un video:
 
@@ -135,6 +145,7 @@ GitHub Actions compila, prueba el instalador y la actualización, y publica la v
 | `src/annotate` | Herramientas y dibujo |
 | `src/capture` | Captura, selector y vista previa con Win32 |
 | `src/video` | Reproductor |
+| `src/prefs` | Preferencias, en el registro de Windows |
 | `src/update` | Búsqueda, descarga e instalación de versiones nuevas |
 | `src/ui` | Vista e iconos |
 | `assets` | Icono y sonido, con los scripts que los generan (`icon.py` y `sound.py`) |
