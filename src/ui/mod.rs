@@ -52,6 +52,9 @@ pub fn view(s: &Vektor, cx: &mut Cx<Vektor>) -> El {
     } else if s.loading() {
         root = root.child(notice("Abriendo…", &t).absolute(16.0, 16.0));
     }
+    if let Some(ready) = s.update.as_ref().filter(|_| s.offer && !full) {
+        root = root.child(offer(&ready.version, &t).absolute((w - 436.0).max(8.0), 16.0));
+    }
     if s.drop_hover {
         root = root.child(el().size(w, h).absolute(0.0, 0.0).border(3.0, Color::srgb(ACCENT)).inert());
     }
@@ -66,6 +69,22 @@ pub fn view(s: &Vektor, cx: &mut Cx<Vektor>) -> El {
         }
     })
     .on_drop_hover(|s: &mut Vektor, over, _| s.drop_hover = over)
+}
+
+/// El aviso de versión nueva. «Más tarde» la deja para cuando se cierre la ventana.
+fn offer(version: &str, t: &Theme) -> El {
+    let choice = |key: &'static str, label: &str, main: bool, act: fn(&mut Vektor, &mut Tx)| {
+        el().key(key).role("button").label(label).focusable(true).h(30.0).px(12.0).radius(8.0).center()
+            .fill(if main { Color::srgb(ACCENT) } else { Color::WHITE.alpha(0.09) }).cursor(Cursor::Pointer)
+            .on_press(act)
+            .child(text(label).font(type_::LABEL).color(Color::WHITE))
+    };
+    row().key("offer").role("status").label("Actualización disponible").w(420.0).h(52.0).px(14.0).gap(8.0).items_center()
+        .radius(14.0).fill(t.card).border(1.0, t.card_border)
+        .transition(Transition::offset(0.0, -18.0).combined(Transition::opacity()))
+        .child(text(format!("Vektor {version} está lista")).font(TextStyle::new(14.0, 600.0)).color(t.text).grow(1.0))
+        .child(choice("update-later", "Más tarde", false, |s, _| s.offer = false))
+        .child(choice("update-now", "Actualizar", true, |s, tx| s.request(Intent::Update, tx)))
 }
 
 fn toast(message: &str, good: bool, t: &Theme) -> El {

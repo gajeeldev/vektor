@@ -2,6 +2,17 @@
 
 Vektor usa [versionado semántico](https://semver.org/lang/es/).
 
+## 0.2.0 (2026-12-30)
+
+- **Actualizaciones automáticas:** Vektor busca versiones nuevas al abrirse y cada seis horas, las descarga y comprueba que llegaron completas. Con la ventana abierta avisa y espera; en la bandeja se instalan solas.
+- «Buscar actualizaciones» en el menú de la bandeja, junto a la versión instalada.
+- **Nombre de las capturas:** fecha y hora más la aplicación, la carpeta o, si es una zona, dos palabras al azar.
+- **Corregido:** copiar desde el visor fallaba con «NotReady».
+
+La 0.1.0 no sabe actualizarse, así que esta hay que instalarla a mano una vez, encima de la anterior.
+
+El instalador no lleva firma digital. Si Windows muestra «Windows protegió su PC», pulsa **Más información** y **Ejecutar de todas formas**.
+
 ## 0.1.0 (2026-12-30)
 
 Primera versión pública.

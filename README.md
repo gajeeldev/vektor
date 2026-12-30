@@ -10,6 +10,12 @@ El instalador no lleva firma digital, así que Windows puede mostrar «Windows p
 
 Se desinstala desde **Configuración > Aplicaciones > Aplicaciones instaladas**. Para abrir tus imágenes con Vektor de forma predeterminada, elígelo en **Configuración > Aplicaciones > Aplicaciones predeterminadas**.
 
+### Actualizaciones
+
+Vektor busca una versión nueva al abrirse y cada seis horas, la descarga de GitHub y comprueba su suma SHA-256. Con la ventana abierta pregunta antes de instalar, y con **Más tarde** lo hace al cerrarla. En la bandeja se instala sola y vuelve a la bandeja. Para buscarla al momento, clic derecho en su icono y **Buscar actualizaciones**.
+
+Solo se actualizan las copias puestas por el instalador, desde la 0.2.0. La suma detecta descargas dañadas, no sustituye a una firma digital.
+
 ## Compilar
 
 Necesitas Rust (MSVC, x64) y Visual Studio Build Tools con las bibliotecas de C++ y el SDK de Windows. En PowerShell 7, desde esta carpeta:
@@ -51,6 +57,15 @@ Los botones de arriba, o las teclas `1`, `2` y `3`, lo limitan a pantallas, vent
 - **×** la descarta.
 
 La miniatura se queda hasta que elijas algo. Una captura nueva sustituye a la anterior, que se pierde si no la habías copiado o abierto.
+
+Al guardarla, Vektor propone un nombre con la fecha y la hora, y de qué es:
+
+| Captura | Ejemplo |
+| --- | --- |
+| Ventana | `2026-12-30 10-15-42 Paint` |
+| Carpeta del Explorador | `2026-12-30 10-15-42 Fotos` |
+| Zona | `2026-12-30 10-15-42 zorro-azul`, con dos palabras al azar |
+| Pantalla | `2026-12-30 10-15-42 Pantalla` |
 
 ## Probar
 
@@ -99,9 +114,9 @@ Con Vektor abierto o en la bandeja, estos funcionan desde cualquier aplicación.
 ## Publicar una versión
 
 1. Cambia `version` en `Cargo.toml`, ejecuta `./cargo.ps1 check` para actualizar `Cargo.lock` y añade la versión a `CHANGELOG.md`.
-2. Confirma los cambios y sube la etiqueta: `git tag v0.2.0` y `git push origin main v0.2.0`.
+2. Confirma los cambios y sube la etiqueta: `git tag vX.Y.Z` y `git push origin main vX.Y.Z`.
 
-GitHub Actions compila, prueba el instalador y publica la versión. Para firmarla con Azure Artifact Signing, define en el repositorio las variables `SIGNING_ENDPOINT`, `SIGNING_ACCOUNT` y `SIGNING_PROFILE` y los secretos `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` y `AZURE_CLIENT_SECRET`. Este paso aún no se ha probado.
+GitHub Actions compila, prueba el instalador y la actualización, y publica la versión. Los Vektor instalados la recibirán solos. Para firmarla con Azure Artifact Signing, define en el repositorio las variables `SIGNING_ENDPOINT`, `SIGNING_ACCOUNT` y `SIGNING_PROFILE` y los secretos `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` y `AZURE_CLIENT_SECRET`. Este paso aún no se ha probado.
 
 ## Límites
 
@@ -120,6 +135,7 @@ GitHub Actions compila, prueba el instalador y publica la versión. Para firmarl
 | `src/annotate` | Herramientas y dibujo |
 | `src/capture` | Captura, selector y vista previa con Win32 |
 | `src/video` | Reproductor |
+| `src/update` | Búsqueda, descarga e instalación de versiones nuevas |
 | `src/ui` | Vista e iconos |
 | `assets` | Icono y sonido, con los scripts que los generan (`icon.py` y `sound.py`) |
 | `installer` | Instalador (Inno Setup) y su prueba |

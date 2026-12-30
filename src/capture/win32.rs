@@ -1,4 +1,4 @@
-//! Todo el código `unsafe` de Vektor está aquí.
+//! Captura y ventanas propias con Win32. El código `unsafe` de Vektor está aquí y en `update`.
 
 use std::ptr::{null, null_mut};
 use std::sync::Mutex;
@@ -15,12 +15,15 @@ use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-use super::Mode;
+use super::{Mode, Shot};
 use crate::core::image::Img;
 
 mod gdi;
+mod name;
 pub mod preview;
 mod select;
+
+use select::Pick;
 
 /// Una captura a la vez.
 static BUSY: Mutex<()> = Mutex::new(());
@@ -36,7 +39,7 @@ struct Screen {
     bgra: Vec<u8>,
 }
 
-pub fn take(mode: Mode) -> Result<Option<Img>, String> {
+pub fn take(mode: Mode) -> Result<Option<Shot>, String> {
     let Ok(_guard) = BUSY.try_lock() else { return Ok(None) };
     // SAFETY: afecta solo a este hilo; sin esto las coordenadas saldrían escaladas.
     unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
@@ -57,7 +60,7 @@ fn shutter() -> bool {
     unsafe { PlaySoundW(SOUND.as_ptr().cast(), null_mut(), SND_MEMORY | SND_ASYNC | SND_NODEFAULT) != 0 }
 }
 
-fn shoot(mode: Mode) -> Result<Option<Img>, String> {
+fn shoot(mode: Mode) -> Result<Option<Shot>, String> {
     // SAFETY: consultas y mensajes a ventanas; un HWND inválido solo hace fallar la llamada.
     let front = unsafe { GetForegroundWindow() };
     if is_ours(front) {
@@ -66,19 +69,27 @@ fn shoot(mode: Mode) -> Result<Option<Img>, String> {
         // Hasta que acabe la animación y Windows active la ventana siguiente.
         sleep(Duration::from_millis(400));
     }
+    let shot = |img: Img, what: &str| Ok(Some(Shot { img, name: name::dated(what) }));
     match mode {
-        Mode::Full => Ok(Some(grab_all()?.image([0, 0, i32::MAX, i32::MAX])?)),
+        Mode::Full => shot(grab_all()?.image([0, 0, i32::MAX, i32::MAX])?, "Pantalla"),
         Mode::Window => {
             let target = unsafe { GetForegroundWindow() };
             let r = frame_of(target).ok_or("no hay ninguna ventana activa que capturar")?;
             let screen = grab_all()?;
-            Ok(Some(screen.image(screen.relative(r))?))
+            shot(screen.image(screen.relative(r))?, &name::of_window(target))
         }
         Mode::Select => {
             let screen = grab_all()?;
-            let of = |list: Vec<RECT>| list.into_iter().map(|r| screen.relative(r)).collect();
-            let Some(rect) = select::select(&screen, of(monitors()), of(windows()))? else { return Ok(None) };
-            Ok(Some(screen.image(rect)?))
+            let windows: Vec<_> = windows().into_iter().map(|(hwnd, r)| (hwnd, screen.relative(r))).collect();
+            let monitors = monitors().into_iter().map(|r| screen.relative(r)).collect();
+            let picked = select::select(&screen, monitors, windows.iter().map(|w| w.1).collect())?;
+            let Some((pick, rect)) = picked else { return Ok(None) };
+            let what = match pick {
+                Pick::Zone => name::random(),
+                Pick::Window => windows.iter().find(|w| w.1 == rect).map_or("Ventana".into(), |w| name::of_window(w.0)),
+                _ => "Pantalla".into(),
+            };
+            shot(screen.image(rect)?, &what)
         }
     }
 }
@@ -126,18 +137,16 @@ fn main_window() -> Option<HWND> {
 }
 
 /// Las ventanas que se ven, de delante hacia atrás.
-fn windows() -> Vec<RECT> {
+fn windows() -> Vec<(HWND, RECT)> {
     unsafe extern "system" fn visit(hwnd: HWND, out: LPARAM) -> i32 {
         // SAFETY: `out` apunta al `found` de abajo mientras dura EnumWindows.
         unsafe {
             // Las que dejan pasar los clics son adornos invisibles de otros programas.
             let through = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT != 0;
             // El escritorio cubre todas las pantallas: ahí se elige la pantalla.
-            let mut class = [0u16; 16];
-            let n = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32) as usize;
-            let desktop = ["Progman", "WorkerW"].iter().any(|c| c.encode_utf16().eq(class[..n].iter().copied()));
+            let desktop = ["Progman", "WorkerW"].contains(&name::class(hwnd).as_str());
             if !through && !desktop && IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 {
-                (*(out as *mut Vec<RECT>)).extend(frame_of(hwnd));
+                (*(out as *mut Vec<(HWND, RECT)>)).extend(frame_of(hwnd).map(|r| (hwnd, r)));
             }
         }
         1
@@ -273,13 +282,14 @@ mod tests {
     #[ignore = "usa la pantalla real"]
     fn captures_the_real_screen() {
         let varied = |img: &Img| img.rgba.chunks_exact(4).any(|p| p != &img.rgba[..4]);
-        let full = take(Mode::Full).unwrap().unwrap();
+        let Shot { img: full, name } = take(Mode::Full).unwrap().unwrap();
+        assert!(name.ends_with(" Pantalla"));
         // SAFETY: consultas sin argumentos con punteros.
         let size = unsafe { (GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN)) };
         assert_eq!((full.w as i32, full.h as i32), size);
         assert!(varied(&full), "la captura sale de un solo color");
 
-        let window = take(Mode::Window).unwrap().unwrap();
+        let Shot { img: window, name: active } = take(Mode::Window).unwrap().unwrap();
         assert!(window.w <= full.w && window.h <= full.h && varied(&window));
 
         // SAFETY: consulta sin punteros.
@@ -295,6 +305,7 @@ mod tests {
         let (x, y) = (full.w as i32 / 2, full.h as i32 / 2);
         let over = pick(vec![(WM_MOUSEMOVE, 0, x, y), down(x, y), (WM_LBUTTONUP, 0, x, y)]).unwrap();
         assert!(over.w <= full.w && over.h <= full.h && over.w > 20);
+        println!("nombre: {active}");
         println!("pantalla {}x{}, activa {}x{}, elegida {}x{}", full.w, full.h, window.w, window.h, over.w, over.h);
     }
 
@@ -322,7 +333,10 @@ mod tests {
 
     fn pick(messages: Vec<(u32, usize, i32, i32)>) -> Option<Img> {
         post("VektorSelect", messages);
-        take(Mode::Select).unwrap()
+        take(Mode::Select).unwrap().map(|s| {
+            println!("nombre: {}", s.name);
+            s.img
+        })
     }
 
     /// Sin tocar Copiar, que sustituiría lo que haya en el portapapeles.

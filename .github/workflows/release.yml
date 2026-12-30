@@ -76,6 +76,19 @@ jobs:
           name: VektorSetup
           path: target/installer/*.exe
 
+      # Una copia que se cree la 0.0.9 debe pasar sola a la última versión publicada.
+      - name: Probar la actualización
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (Get-Content Cargo.toml -Raw) -replace '(?m)^version = ".*"', 'version = "0.0.9"' | Set-Content Cargo.toml -NoNewline
+          ./cargo.ps1 build --release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp /DVersion=0.0.9 installer\vektor.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $latest = gh release view --json tagName --jq .tagName
+          ./installer/test-update.ps1 -From 0.0.9 -To $latest.TrimStart('v')
+
       - name: Publicar
         if: github.ref_type == 'tag'
         env:
@@ -87,5 +100,8 @@ jobs:
           $notes = [regex]::Match($text, "(?ms)^## $([regex]::Escape($version))[^\n]*\n(.*?)(?=^## |\z)").Groups[1].Value.Trim()
           if (-not $notes) { throw "CHANGELOG.md no tiene la versión $version" }
           $notes | Set-Content notes.md
-          gh release create "v$version" "target/installer/VektorSetup-$version.exe" --verify-tag --title "Vektor $version" --notes-file notes.md
+          # Vektor comprueba esta suma antes de actualizarse.
+          $setup = "target/installer/VektorSetup-$version.exe"
+          "$((Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()) *VektorSetup-$version.exe" | Set-Content "$setup.sha256"
+          gh release create "v$version" $setup "$setup.sha256" --verify-tag --title "Vektor $version" --notes-file notes.md
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

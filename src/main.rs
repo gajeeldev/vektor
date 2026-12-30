@@ -7,10 +7,12 @@ mod app;
 mod capture;
 mod core;
 mod ui;
+mod update;
 mod video;
 mod viewer;
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use app::{Intent, Vektor};
 use capture::Mode;
@@ -47,7 +49,10 @@ impl Launch {
         match self {
             Launch::Capture(mode) => s.capture(mode, tx),
             Launch::Background => {}
-            Launch::Quit => quit(s, tx),
+            Launch::Quit => {
+                s.forget_update();
+                quit(s, tx);
+            }
             Launch::Window(path) => {
                 s.show();
                 if let Some(path) = path {
@@ -118,13 +123,30 @@ fn main() {
     let handle = app.handle();
     app.handle().update(move |s, tx| {
         s.app = Some(handle);
+        s.window = !windowless;
         if let Some(mode) = capture {
             s.capture(mode, tx);
         }
     });
     let tray = if cfg!(feature = "snap") { None } else { tray(app.handle()) };
+    if !cfg!(feature = "snap") && update::installed() {
+        watch(app.handle());
+    }
     app.run();
     drop(tray);
+}
+
+/// Busca versiones nuevas al abrir, y cada pocas horas porque en la bandeja puede pasar días.
+fn watch(app: AppHandle<Vektor>) {
+    std::thread::spawn(move || {
+        loop {
+            let result = update::check();
+            // Al arrancar con Windows la red puede tardar.
+            let minutes = if result.is_err() { 10 } else { 6 * 60 };
+            app.update(move |s, tx| s.checked(result, false, tx));
+            std::thread::sleep(Duration::from_secs(minutes * 60));
+        }
+    });
 }
 
 /// El icono junto al reloj: Vektor sigue ahí al cerrar la ventana, atento a los atajos.
@@ -140,13 +162,15 @@ fn tray(app: AppHandle<Vektor>) -> Option<Tray> {
         item("window", "Ventana activa (Alt+Impr Pant)"),
         item("full", "Todas las pantallas (Impr Pant)"),
         TrayItem::Separator,
+        item("update", &format!("Buscar actualizaciones ({})", update::CURRENT)),
         item("quit", "Salir"),
     ];
     let spec = TraySpec::new(ID, "Vektor", icon).tooltip("Vektor: Ctrl+Impr Pant para capturar").menu(menu);
     let tray = Tray::new(spec, move |event| match event {
-        TrayEvent::Activate { .. } => app.open(),
+        TrayEvent::Activate { .. } => app.update(|s, _| s.show()),
         TrayEvent::Menu(id) => app.update(move |s, tx| match (id.as_str(), Mode::parse(&id)) {
             (_, Some(mode)) => s.capture(mode, tx),
+            ("update", _) => s.check_update(tx),
             ("quit", _) => quit(s, tx),
             _ => s.show(),
         }),

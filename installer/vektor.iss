@@ -70,10 +70,18 @@ Root: HKA; Subkey: "Software\Classes\.{#Types[I]}\OpenWithProgids"; ValueType: s
 
 [Run]
 Filename: "{app}\vektor.exe"; Description: "{cm:LaunchProgram,Vektor}"; Flags: nowait postinstall skipifsilent
+; Al actualizarse solo, Vektor pide volver como estaba: con ventana o en la bandeja.
+Filename: "{app}\vektor.exe"; Flags: nowait; Check: Reopens('window')
+Filename: "{app}\vektor.exe"; Parameters: "--background"; Flags: nowait; Check: Reopens('background')
 
 [Code]
 const
   StillOpen = 'Vektor sigue abierto. Si tiene cambios sin guardar, guárdalos o descártalos, y vuelve a intentarlo.';
+
+function Reopens(How: String): Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:RELAUNCH|}') = How);
+end;
 
 function InUse(Path: String): Boolean;
 var

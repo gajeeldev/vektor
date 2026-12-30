@@ -8,6 +8,8 @@ use rune::{App, AppSpec, Env, Key, KeyEvent, Mods, Runtime, WheelEvent};
 use crate::annotate::{Kind, Tool};
 use crate::app::{self, Media, Vektor};
 use crate::core::image::{self, Img};
+use crate::capture::Shot;
+use crate::update::Ready;
 
 const SIZE: (f32, f32) = (1100.0, 720.0);
 
@@ -289,7 +291,36 @@ fn closing_the_window_asks_and_then_lets_go() {
 fn preview_choice_opens_with_its_tool() {
     let mut rt = start(None);
     for tool in [Tool::Pan, Tool::Arrow] {
-        rt.state.run(app::Intent::Shot(white(40, 30), tool), &mut rune::Tx::default());
+        rt.state.run(app::Intent::Shot(Shot { img: white(40, 30), name: "2026-12-30 10-15-42 Paint".into() }, tool), &mut rune::Tx::default());
         assert!(rt.state.tool == tool && rt.state.dirty());
     }
+}
+
+#[test]
+fn updates_wait_for_the_window() {
+    let mut rt = start(Some(white(400, 300)));
+    let mut tx = rune::Tx::default();
+    rt.state.checked(Ok(Some(Ready::fake())), false, &mut tx);
+    assert!(rt.state.offer && !rt.state.updating(), "con la ventana abierta solo avisa");
+    rt.state.offer = false;
+    rt.state.checked(Ok(Some(Ready::fake())), false, &mut tx);
+    assert!(!rt.state.offer, "«Más tarde» no vuelve a preguntar");
+    rt.state.checked(Err("sin red".into()), false, &mut tx);
+    assert!(rt.state.status.is_none(), "un fallo automático no molesta");
+    rt.state.request(app::Intent::Update, &mut tx);
+    assert!(rt.state.pending.is_some() && !rt.state.updating(), "no se pierden cambios");
+    rt.state.pending = None;
+    rt.state.run(app::Intent::Close, &mut tx);
+    assert!(rt.state.updating(), "al cerrar la ventana se instala");
+    wait(&mut rt, "fin del instalador", |s| !s.updating());
+    assert!(rt.state.update.is_none(), "si falla no insiste");
+}
+
+#[test]
+fn the_viewer_copies_at_once() {
+    // Del tamaño de dos pantallas: prepararla lleva un rato, y copiar no debe adelantarse.
+    let mut rt = start(Some(white(3840, 1080)));
+    key(&mut rt, Key::Command('c'));
+    let mut copy = rt.take_copy_request().expect("Ctrl+C pide copiar");
+    assert!(copy.encode_image().is_ok());
 }

@@ -9,7 +9,7 @@ use super::gdi::{ACCENT, Bitmap, font, inside, label, panel, rect};
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Pick {
+pub enum Pick {
     /// La ventana bajo el ratón, o la pantalla si no hay ninguna; arrastrando, una zona.
     Auto,
     Screen,
@@ -47,7 +47,7 @@ struct Picker {
     bar: [i32; 4],
     start: Option<POINT>,
     cursor: POINT,
-    result: Option<[i32; 4]>,
+    result: Option<(Pick, [i32; 4])>,
 }
 
 thread_local! {
@@ -95,7 +95,7 @@ impl Picker {
     fn release(&mut self) -> bool {
         if self.start.is_some() {
             // Una zona de un par de píxeles de ancho es un resbalón: se puede volver a intentar.
-            self.result = self.target().filter(|r| r[2] - r[0] > 3 && r[3] - r[1] > 3);
+            self.result = self.found().filter(|(_, r)| r[2] - r[0] > 3 && r[3] - r[1] > 3);
             self.start = None;
         }
         self.result.is_some()
@@ -112,14 +112,14 @@ impl Picker {
         self.pick = if self.pick == pick { Pick::Auto } else { pick };
         self.start = None;
         if self.pick == Pick::Screen && self.screens.len() == 1 {
-            self.result = Some(self.screens[0]);
+            self.result = Some((Pick::Screen, self.screens[0]));
         }
         self.result.is_some()
     }
 }
 
 /// `Ok(None)` si se cancela con Esc o clic derecho. El rectángulo es relativo a `screen`.
-pub fn select(screen: &Screen, screens: Vec<[i32; 4]>, windows: Vec<[i32; 4]>) -> Result<Option<[i32; 4]>, String> {
+pub fn select(screen: &Screen, screens: Vec<[i32; 4]>, windows: Vec<[i32; 4]>) -> Result<Option<(Pick, [i32; 4])>, String> {
     let dimmed: Vec<u8> = screen.bgra.iter().map(|&v| (u16::from(v) * 45 / 100) as u8).collect();
     let mut cursor = POINT { x: 0, y: 0 };
     // SAFETY: `cursor` vive durante la llamada.
@@ -350,7 +350,7 @@ mod tests {
         assert_eq!((p.target(), p.button_at(p.cursor)), (None, Some(0)), "los botones no se capturan");
         p.screens.truncate(1);
         p.pick = Pick::Auto;
-        assert!(p.choose(0) && p.result == Some([0, 0, 450, 500]));
+        assert!(p.choose(0) && p.result == Some((Pick::Screen, [0, 0, 450, 500])));
     }
 
     #[test]
@@ -361,11 +361,11 @@ mod tests {
         assert_eq!(p.target(), Some([0, 0, 450, 500]), "sin ventana, la pantalla");
         // Un clic con pulso captura lo resaltado.
         p.start = Some(POINT { x: 22, y: 19 });
-        assert!(p.release() && p.result == Some([0, 0, 450, 500]));
+        assert!(p.release() && p.result == Some((Pick::Screen, [0, 0, 450, 500])));
         // Arrastrar captura la zona, aunque empiece sobre una ventana.
         p.start = Some(POINT { x: 300, y: 300 });
         p.cursor = POINT { x: 340, y: 380 };
-        assert!(p.release() && p.result == Some([300, 300, 340, 380]));
+        assert!(p.release() && p.result == Some((Pick::Zone, [300, 300, 340, 380])));
         // Una raya no es una zona.
         p.start = Some(POINT { x: 300, y: 300 });
         p.cursor = POINT { x: 340, y: 301 };

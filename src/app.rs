@@ -9,10 +9,11 @@ use rune::image::ImageCache;
 use rune::{AppHandle, CloseResponse, FileDialogOptions, Key, KeyEvent, SubtreeCaptureOptions, TextEdit, Tx, Waker};
 
 use crate::annotate::{self, Annotation, Kind, Style, Tool};
-use crate::capture::{self, Choice, Mode};
+use crate::capture::{self, Choice, Mode, Shot};
 use crate::core::folder;
 use crate::core::history::History;
 use crate::core::image::{self, Img};
+use crate::update::{self, Ready, Reopen};
 use crate::video::Video;
 use crate::viewer::Viewport;
 
@@ -49,9 +50,11 @@ pub enum Media {
 pub enum Intent {
     Open(PathBuf),
     /// Una captura, con la herramienta que se le pone.
-    Shot(Img, Tool),
+    Shot(Shot, Tool),
     /// Cerrar la ventana y seguir en la bandeja.
     Close,
+    /// Instalar la versión nueva y volver a abrir.
+    Update,
     Quit,
 }
 
@@ -80,8 +83,12 @@ enum Job {
     Files(u64, Vec<PathBuf>),
     Loaded(u64, PathBuf, Result<Img, String>),
     Saved { path: PathBuf, load: u64, rev: u64, result: Result<(), String> },
-    Shot(Result<Option<Img>, String>),
-    Preview(Img, Choice),
+    Shot(Result<Option<Shot>, String>),
+    Preview(Shot, Choice),
+    /// Una búsqueda de versiones, y si la pidió el usuario.
+    Checked(Result<Option<Ready>, String>, bool),
+    /// El instalador terminó y este Vektor sigue aquí: algo salió mal.
+    NotUpdated(Result<(), String>),
 }
 
 pub struct Vektor {
@@ -107,6 +114,16 @@ pub struct Vektor {
     pub started: bool,
     /// Permite abrir la ventana y avisar desde otros hilos aunque esté cerrada.
     pub app: Option<AppHandle<Vektor>>,
+    /// La ventana está abierta. En la bandeja, no.
+    pub window: bool,
+    /// Versión nueva lista para instalar, y si se enseña el aviso.
+    pub update: Option<Ready>,
+    pub offer: bool,
+    updating: bool,
+    /// Nombre de la captura abierta, mientras no se guarde.
+    shot: String,
+    /// Miniaturas de captura a la espera de que se elija algo.
+    previews: u32,
     /// Cambia en cada apertura: descarta los resultados que llegan tarde.
     load: u64,
     loading: bool,
@@ -142,6 +159,12 @@ impl Vektor {
             muted: false,
             started: false,
             app: None,
+            window: true,
+            update: None,
+            offer: false,
+            updating: false,
+            shot: String::new(),
+            previews: 0,
             load: 0,
             loading: false,
             saving: false,
@@ -173,10 +196,13 @@ impl Vektor {
 
     pub fn loading(&self) -> bool { self.loading }
 
+    #[cfg(test)]
+    pub fn updating(&self) -> bool { self.updating }
+
     pub fn title(&self) -> String {
         let name = match (&self.path, &self.media) {
             (Some(p), _) => folder::name(p),
-            (None, Media::Picture(_)) => "Captura".into(),
+            (None, Media::Picture(_)) => self.shot.clone(),
             _ => return "Vektor".into(),
         };
         format!("{}{name} — Vektor", if self.dirty() { "• " } else { "" })
@@ -242,12 +268,20 @@ impl Vektor {
         self.pending = None;
         match intent {
             Intent::Open(path) => self.open(path, tx),
-            Intent::Quit => tx.quit(),
+            Intent::Quit => {
+                self.install(Reopen::Nothing);
+                tx.quit();
+            }
             Intent::Close => {
                 self.unload(tx);
                 tx.close_window();
             }
-            Intent::Shot(img, tool) => {
+            Intent::Update => {
+                self.install(Reopen::Window);
+                self.say("Actualizando Vektor…", tx);
+            }
+            Intent::Shot(Shot { img, name }, tool) => {
+                self.shot = name;
                 self.load += 1;
                 self.loading = false;
                 self.reset_view();
@@ -267,10 +301,64 @@ impl Vektor {
         (self.media, self.path, self.files) = (Media::Empty, None, vec![]);
         self.status = None;
         tx.set_title(self.title());
+        self.window = false;
+        self.install_if_idle();
     }
 
+    // --- Actualizar ---
+
+    /// Busca una versión nueva porque se pidió desde la bandeja.
+    pub fn check_update(&mut self, tx: &mut Tx) {
+        self.show();
+        if !update::installed() {
+            return self.say("Esta copia no se actualiza sola: no la puso el instalador", tx);
+        }
+        self.say("Buscando actualizaciones…", tx);
+        self.spawn(|| Job::Checked(update::check(), true));
+    }
+
+    pub fn checked(&mut self, result: Result<Option<Ready>, String>, asked: bool, tx: &mut Tx) {
+        match result {
+            Ok(Some(ready)) => {
+                // Un «Más tarde» vale para esa versión.
+                self.offer |= asked || self.update.as_ref() != Some(&ready);
+                self.update = Some(ready);
+                self.install_if_idle();
+            }
+            Ok(None) if asked => self.say(format!("Vektor {} es la última versión", update::CURRENT), tx),
+            Err(e) if asked => self.say(format!("No se pudo buscar actualizaciones: {e}"), tx),
+            // Sin conexión, por ejemplo: ya se volverá a intentar.
+            _ => {}
+        }
+    }
+
+    /// Sin ventana ni capturas a medias nadie nota el cambio.
+    fn install_if_idle(&mut self) {
+        if !self.window && !self.capturing && self.previews == 0 {
+            self.install(Reopen::Background);
+        }
+    }
+
+    fn install(&mut self, reopen: Reopen) {
+        if self.updating {
+            return;
+        }
+        let Some(ready) = self.update.clone() else { return };
+        (self.updating, self.offer) = (true, false);
+        if reopen == Reopen::Nothing {
+            // Este proceso termina ya: no puede esperar en un hilo.
+            let _ = update::launch(&ready, reopen);
+        } else {
+            self.spawn(move || Job::NotUpdated(update::launch(&ready, reopen).and_then(update::wait)));
+        }
+    }
+
+    /// El instalador pide que Vektor se cierre: que no lance otro.
+    pub fn forget_update(&mut self) { self.update = None; }
+
     /// Enseña la ventana, la cree o no de nuevo.
-    pub fn show(&self) {
+    pub fn show(&mut self) {
+        self.window = true;
         if let Some(app) = &self.app {
             app.open();
         }
@@ -426,6 +514,10 @@ impl Vektor {
         self.render(tx, |s, img, rev, tx| {
             let Some(images) = &s.images else { return };
             let image = images.rgba(img.w, img.h, img.rgba.clone());
+            // Rune la prepara en otro hilo, y copiarla antes de que acabe falla con NotReady.
+            if let Err(e) = image.wait() {
+                return s.say(format!("No se pudo copiar: {e:?}"), tx);
+            }
             let load = s.load;
             tx.copy_image_then(&image, move |s: &mut Vektor, result, tx| match result {
                 Ok(()) => {
@@ -461,7 +553,7 @@ impl Vektor {
         self.commit_text();
         let stem = self.path.as_deref().and_then(Path::file_stem).map(|s| s.to_string_lossy().into_owned());
         let extension = self.path.as_deref().filter(|p| image::can_write(p)).map_or("png".into(), folder::ext);
-        let name = format!("{}.{extension}", stem.unwrap_or_else(|| "captura".into()));
+        let name = format!("{}.{extension}", stem.unwrap_or_else(|| self.shot.clone()));
         let mut filters = vec![("PNG", vec!["png"]), ("JPEG", vec!["jpg", "jpeg"]), ("WebP", vec!["webp"]), ("BMP", vec!["bmp"])];
         // El tipo del archivo abierto, primero.
         filters.sort_by_key(|(_, e)| !e.contains(&extension.as_str()));
@@ -749,21 +841,37 @@ fn finish(s: &mut Vektor, job: Job, tx: &mut Tx) {
             s.capturing = false;
             capture::bring_back();
             match result {
-                Ok(Some(img)) => s.spawn(move || {
-                    let choice = capture::preview(img.clone());
-                    Job::Preview(img, choice)
-                }),
-                Ok(None) => {}
+                Ok(Some(shot)) => {
+                    s.previews += 1;
+                    s.spawn(move || {
+                        let choice = capture::preview(shot.img.clone());
+                        Job::Preview(shot, choice)
+                    });
+                }
+                Ok(None) => s.install_if_idle(),
                 Err(e) => {
                     s.show();
                     s.say(format!("No se pudo capturar: {e}"), tx);
                 }
             }
         }
-        Job::Preview(_, Choice::Dismiss) => {}
-        Job::Preview(img, choice) => {
+        Job::Preview(_, Choice::Dismiss) => {
+            s.previews -= 1;
+            s.install_if_idle();
+        }
+        Job::Checked(result, asked) => s.checked(result, asked, tx),
+        Job::NotUpdated(result) => {
+            // Se olvida hasta la próxima búsqueda, para no insistir en bucle.
+            (s.updating, s.update) = (false, None);
+            if s.window {
+                let why = result.err().unwrap_or_else(|| "vuelve a abrir Vektor".into());
+                s.say(format!("No se pudo actualizar: {why}"), tx);
+            }
+        }
+        Job::Preview(shot, choice) => {
+            s.previews -= 1;
             s.show();
-            s.request(Intent::Shot(img, if choice == Choice::Edit { Tool::Arrow } else { Tool::Pan }), tx);
+            s.request(Intent::Shot(shot, if choice == Choice::Edit { Tool::Arrow } else { Tool::Pan }), tx);
         }
     }
 }
