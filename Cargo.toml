@@ -1,0 +1,45 @@
+[package]
+name = "vektor"
+version = "0.1.0"
+edition = "2024"
+build = "build.rs"
+description = "Visor multimedia, anotación rápida y capturas de pantalla"
+
+[features]
+# Herramientas de desarrollo de Rune: `--snap`, `--script`, `--tree`.
+snap = ["rune/devtools"]
+
+# Solo lo que Vektor usa. Los valores por defecto de Rune incluyen Linux, macOS, web, PDF y más.
+[dependencies.rune]
+git = "https://github.com/anomalyco/rune"
+rev = "6346b81f25e4edb0dd250752346fdb8bce78de80"
+default-features = false
+features = [
+    "accessibility", "a11y-tree", "autohint", "bmp", "cpu-boot", "desktop-shell", "dx12-backend", "embedded-sans",
+    "full-runtime", "gif", "headless", "icc", "jpeg", "jpeg-encode", "media", "native-file-dialog", "partial-damage",
+    "png", "retained-paint", "text-edit", "text-full", "text-selection", "tt-hinting", "webp", "windows-media",
+]
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+strip = true
+lto = "thin"

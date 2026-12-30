@@ -1,0 +1,5 @@
+# Usa el enlazador incluido en Rust: no depende del link.exe de Visual Studio.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld"
+# Biblioteca de C incluida: funciona en equipos sin el paquete de Visual C++.
+rustflags = ["-C", "target-feature=+crt-static"]

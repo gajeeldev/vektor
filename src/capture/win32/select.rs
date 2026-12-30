@@ -1,0 +1,294 @@
+//! El selector: congela la pantalla y deja elegir una pantalla, una ventana o una zona.
+
+use std::cell::RefCell;
+
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
+
+use super::gdi::{ACCENT, Bitmap, font, inside, label, panel, rect};
+use super::*;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pick {
+    Screen,
+    Window,
+    Zone,
+}
+
+/// En el orden de los botones. Las teclas 1, 2 y 3 los eligen.
+const PICKS: [(Pick, &str); 3] = [(Pick::Screen, "1  Pantalla"), (Pick::Window, "2  Ventana"), (Pick::Zone, "3  Zona")];
+
+struct Picker {
+    w: i32,
+    h: i32,
+    bright: Bitmap,
+    dim: Bitmap,
+    pick: Pick,
+    screens: Vec<[i32; 4]>,
+    /// De delante hacia atrás.
+    windows: Vec<[i32; 4]>,
+    scale: f32,
+    bar: [i32; 4],
+    start: Option<POINT>,
+    cursor: POINT,
+    result: Option<[i32; 4]>,
+}
+
+thread_local! {
+    static PICKER: RefCell<Option<Picker>> = const { RefCell::new(None) };
+}
+
+impl Picker {
+    fn button(&self, i: usize) -> [i32; 4] {
+        let [l, t, r, b] = self.bar;
+        let pad = (6.0 * self.scale) as i32;
+        let w = (r - l - pad) / 3;
+        let x = l + pad + w * i as i32;
+        [x, t + pad, x + w - pad, b - pad]
+    }
+
+    fn button_at(&self, p: POINT) -> Option<usize> { (0..3).find(|&i| inside(self.button(i), p)) }
+
+    /// Lo que se capturaría ahora mismo.
+    fn target(&self) -> Option<[i32; 4]> {
+        let c = self.cursor;
+        if let Some(s) = self.start {
+            return Some([s.x.min(c.x), s.y.min(c.y), s.x.max(c.x), s.y.max(c.y)]);
+        }
+        if inside(self.bar, c) {
+            return None;
+        }
+        let from = match self.pick {
+            Pick::Screen => &self.screens,
+            Pick::Window => &self.windows,
+            Pick::Zone => return None,
+        };
+        from.iter().copied().find(|r| inside(*r, c))
+    }
+
+    /// Cambia de modo. Con una sola pantalla no hay nada más que elegir: `true` si ya está.
+    fn choose(&mut self, i: usize) -> bool {
+        self.pick = PICKS[i].0;
+        self.start = None;
+        if self.pick == Pick::Screen && self.screens.len() == 1 {
+            self.result = Some(self.screens[0]);
+        }
+        self.result.is_some()
+    }
+}
+
+/// `Ok(None)` si se cancela con Esc o clic derecho. El rectángulo es relativo a `screen`.
+pub fn select(screen: &Screen, screens: Vec<[i32; 4]>, windows: Vec<[i32; 4]>) -> Result<Option<[i32; 4]>, String> {
+    let dimmed: Vec<u8> = screen.bgra.iter().map(|&v| (u16::from(v) * 45 / 100) as u8).collect();
+    let mut cursor = POINT { x: 0, y: 0 };
+    // SAFETY: `cursor` vive durante la llamada.
+    let scale = unsafe {
+        GetCursorPos(&mut cursor);
+        gdi::scale_at(cursor)
+    };
+    let cursor = POINT { x: cursor.x - screen.x, y: cursor.y - screen.y };
+    let here = screens.iter().copied().find(|r| inside(*r, cursor)).unwrap_or([0, 0, screen.w, screen.h]);
+    let (w, h) = ((372.0 * scale) as i32, (46.0 * scale) as i32);
+    let left = (here[0] + here[2] - w) / 2;
+    let top = here[1] + (24.0 * scale) as i32;
+    let picker = Picker {
+        w: screen.w,
+        h: screen.h,
+        bright: Bitmap::new(screen.w, screen.h, &screen.bgra),
+        dim: Bitmap::new(screen.w, screen.h, &dimmed),
+        pick: Pick::Zone,
+        screens,
+        windows,
+        scale,
+        bar: [left, top, left + w, top + h],
+        start: None,
+        cursor,
+        result: None,
+    };
+    PICKER.set(Some(picker));
+    // SAFETY: la ventana y sus mensajes viven en este hilo.
+    let opened = unsafe {
+        let hwnd = gdi::popup("VektorSelect", Some(proc), IDC_CROSS, WS_EX_TOPMOST | WS_EX_TOOLWINDOW, [screen.x, screen.y, screen.w, screen.h]);
+        if !hwnd.is_null() {
+            ShowWindow(hwnd, SW_SHOW);
+            SetForegroundWindow(hwnd);
+            gdi::pump();
+        }
+        !hwnd.is_null()
+    };
+    let result = PICKER.take().and_then(|p| p.result);
+    if opened { Ok(result) } else { Err("no se pudo abrir el selector".into()) }
+}
+
+fn with<R>(f: impl FnOnce(&mut Picker) -> R) -> Option<R> { PICKER.with_borrow_mut(|p| p.as_mut().map(f)) }
+
+unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // Ninguna llamada a Win32 que envíe mensajes ocurre con PICKER prestado.
+    // SAFETY: Windows pasa un HWND válido y todo corre en el hilo de la ventana.
+    unsafe {
+        match msg {
+            WM_LBUTTONDOWN => {
+                let (done, drag) = with(|p| {
+                    p.cursor = gdi::point(lp);
+                    if let Some(i) = p.button_at(p.cursor) {
+                        return (p.choose(i), false);
+                    }
+                    if p.pick == Pick::Zone {
+                        p.start = (!inside(p.bar, p.cursor)).then_some(p.cursor);
+                        return (false, p.start.is_some());
+                    }
+                    p.result = p.target();
+                    (p.result.is_some(), false)
+                })
+                .unwrap_or((true, false));
+                if drag {
+                    SetCapture(hwnd);
+                }
+                if done { DestroyWindow(hwnd) } else { InvalidateRect(hwnd, null(), 0) };
+            }
+            WM_MOUSEMOVE => {
+                let changed = with(|p| {
+                    let before = (p.target(), p.button_at(p.cursor));
+                    p.cursor = gdi::point(lp);
+                    before != (p.target(), p.button_at(p.cursor))
+                });
+                if changed == Some(true) {
+                    InvalidateRect(hwnd, null(), 0);
+                }
+            }
+            WM_LBUTTONUP => {
+                let done = with(|p| {
+                    if p.start.is_none() {
+                        return false;
+                    }
+                    p.cursor = gdi::point(lp);
+                    p.result = p.target().filter(|r| r[2] - r[0] > 3 && r[3] - r[1] > 3);
+                    p.start = None;
+                    p.result.is_some()
+                });
+                ReleaseCapture();
+                // Un clic sin arrastrar no elige nada: se puede volver a intentar.
+                if done == Some(true) { DestroyWindow(hwnd) } else { InvalidateRect(hwnd, null(), 0) };
+            }
+            WM_RBUTTONDOWN => {
+                DestroyWindow(hwnd);
+            }
+            WM_KEYDOWN if wp == VK_ESCAPE as usize => {
+                DestroyWindow(hwnd);
+            }
+            WM_KEYDOWN if (0x31..=0x33).contains(&wp) => {
+                ReleaseCapture();
+                let done = with(|p| p.choose(wp - 0x31));
+                if done == Some(true) { DestroyWindow(hwnd) } else { InvalidateRect(hwnd, null(), 0) };
+            }
+            WM_SETCURSOR => {
+                let arrow = with(|p| p.pick != Pick::Zone || (p.start.is_none() && inside(p.bar, p.cursor)));
+                SetCursor(LoadCursorW(null_mut(), if arrow == Some(true) { IDC_HAND } else { IDC_CROSS }));
+                return 1;
+            }
+            WM_ERASEBKGND => return 1,
+            WM_PAINT => {
+                let mut ps: PAINTSTRUCT = std::mem::zeroed();
+                let dc = BeginPaint(hwnd, &mut ps);
+                with(|p| gdi::buffered(dc, p.w, p.h, |mem| paint(mem, p)));
+                EndPaint(hwnd, &ps);
+            }
+            WM_DESTROY => PostQuitMessage(0),
+            _ => return DefWindowProcW(hwnd, msg, wp, lp),
+        }
+    }
+    0
+}
+
+/// # Safety
+/// `mem` debe ser un DC válido.
+unsafe fn paint(mem: HDC, p: &Picker) {
+    // SAFETY: lo garantiza quien llama; los mapas de bits de `p` siguen vivos.
+    unsafe {
+        BitBlt(mem, 0, 0, p.w, p.h, p.dim.dc, 0, 0, SRCCOPY);
+        if let Some([l, t, r, b]) = p.target() {
+            BitBlt(mem, l, t, r - l, b - t, p.bright.dc, l, t, SRCCOPY);
+            let brush = CreateSolidBrush(ACCENT);
+            // Por dentro, para que se vea también en ventanas a pantalla completa.
+            FrameRect(mem, &rect([l, t, r, b]), brush);
+            FrameRect(mem, &rect([l + 1, t + 1, r - 1, b - 1]), brush);
+            DeleteObject(brush);
+            let size = font(12.0 * p.scale, false);
+            let (w, h) = ((96.0 * p.scale) as i32, (22.0 * p.scale) as i32);
+            let y = if t >= h + 4 { t - h - 4 } else { t + 6 };
+            let x = l.min(p.w - w).max(0);
+            panel(mem, [x, y, x + w, y + h], 0x0020_2020, 0x0020_2020, 6.0 * p.scale);
+            label(mem, [x, y, x + w, y + h], &format!("{} × {}", r - l, b - t), size, 0x00ff_ffff);
+            DeleteObject(size);
+        }
+        if p.start.is_some() {
+            return;
+        }
+        panel(mem, p.bar, 0x002a_211e, 0x0050_433d, 14.0 * p.scale);
+        let face = font(14.0 * p.scale, true);
+        for (i, (pick, name)) in PICKS.into_iter().enumerate() {
+            let r = p.button(i);
+            let fill = if pick == p.pick {
+                ACCENT
+            } else if inside(r, p.cursor) {
+                0x0050_433d
+            } else {
+                0x002a_211e
+            };
+            panel(mem, r, fill, fill, 9.0 * p.scale);
+            label(mem, r, name, face, 0x00ff_ffff);
+        }
+        DeleteObject(face);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn picker() -> Picker {
+        let bgra: Vec<u8> = (0..500 * 900).flat_map(|i| [200, (i / 900 / 2) as u8, (i % 900 / 4) as u8, 0]).collect();
+        let dim: Vec<u8> = bgra.iter().map(|v| v / 2).collect();
+        Picker {
+            w: 900,
+            h: 500,
+            bright: Bitmap::new(900, 500, &bgra),
+            dim: Bitmap::new(900, 500, &dim),
+            pick: Pick::Zone,
+            screens: vec![[0, 0, 450, 500], [450, 0, 900, 500]],
+            windows: vec![[100, 150, 500, 400], [50, 100, 800, 480]],
+            scale: 1.0,
+            bar: [264, 24, 636, 70],
+            start: None,
+            cursor: POINT { x: 300, y: 300 },
+            result: None,
+        }
+    }
+
+    #[test]
+    fn targets_follow_the_mode() {
+        let mut p = picker();
+        assert_eq!(p.target(), None, "sin arrastrar no hay zona");
+        p.start = Some(POINT { x: 350, y: 120 });
+        assert_eq!(p.target(), Some([300, 120, 350, 300]));
+        assert!(!p.choose(1));
+        assert_eq!(p.target(), Some([100, 150, 500, 400]), "la ventana de delante");
+        p.cursor = POINT { x: 700, y: 300 };
+        assert_eq!(p.target(), Some([50, 100, 800, 480]));
+        assert!(!p.choose(0), "con dos pantallas hay que elegir");
+        assert_eq!(p.target(), Some([450, 0, 900, 500]));
+        p.cursor = POINT { x: 300, y: 40 };
+        assert_eq!((p.target(), p.button_at(p.cursor)), (None, Some(0)), "los botones no se capturan");
+        p.screens.truncate(1);
+        assert!(p.choose(0) && p.result == Some([0, 0, 450, 500]));
+    }
+
+    #[test]
+    fn paints_the_target_bright() {
+        let mut p = picker();
+        p.choose(1);
+        // SAFETY: `paint` recibe el DC que crea `drawn`.
+        let img = gdi::drawn(p.w, p.h, |dc| unsafe { paint(dc, &p) }, "select");
+        let at = |x: usize, y: usize| img.rgba[(y * 900 + x) * 4 + 2];
+        assert_eq!((at(300, 300), at(700, 450)), (200, 100));
+    }
+}
