@@ -1,5 +1,6 @@
 //! Lo que comparten el selector y la vista previa para dibujar con GDI.
 
+use windows_sys::Win32::Foundation::SIZE;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 
 use super::*;
@@ -130,6 +131,27 @@ pub unsafe fn panel(dc: HDC, r: [i32; 4], fill: COLORREF, border: COLORREF, radi
     }
 }
 
+/// Dibuja con los bordes suavizados en el cuadrado de lado `side` que empieza en `x`, `y`. GDI no
+/// los suaviza, así que `draw` recibe el fondo cuatro veces más grande, con su lado, y se reduce.
+///
+/// # Safety
+/// `dc` debe ser válido.
+pub unsafe fn smooth(dc: HDC, [x, y, side]: [i32; 3], draw: impl FnOnce(HDC, i32)) {
+    let big = side * 4;
+    let canvas = Bitmap::new(big, big, &vec![0; (big * big * 4) as usize]);
+    let scale = |to: HDC, [dx, dy, dw]: [i32; 3], from: HDC, [sx, sy, sw]: [i32; 3]| {
+        // SAFETY: lo garantiza quien llama.
+        unsafe {
+            SetStretchBltMode(to, HALFTONE);
+            SetBrushOrgEx(to, 0, 0, null_mut());
+            StretchBlt(to, dx, dy, dw, dw, from, sx, sy, sw, sw, SRCCOPY);
+        }
+    };
+    scale(canvas.dc, [0, 0, big], dc, [x, y, side]);
+    draw(canvas.dc, big);
+    scale(dc, [x, y, side], canvas.dc, [0, 0, big]);
+}
+
 /// Texto de una línea centrado en `r`.
 ///
 /// # Safety
@@ -144,6 +166,22 @@ pub unsafe fn label(dc: HDC, r: [i32; 4], text: &str, font: HFONT, color: COLORR
         DrawTextW(dc, text.as_ptr(), -1, &mut rect(r), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         SelectObject(dc, old);
     }
+}
+
+/// Ancho de `text` en una línea.
+///
+/// # Safety
+/// `dc` y `font` deben ser válidos.
+pub unsafe fn width(dc: HDC, text: &str, font: HFONT) -> i32 {
+    let text: Vec<u16> = text.encode_utf16().collect();
+    let mut size = SIZE { cx: 0, cy: 0 };
+    // SAFETY: la longitud es la de `text`, y `size` vive durante la llamada.
+    unsafe {
+        let old = SelectObject(dc, font);
+        GetTextExtentPoint32W(dc, text.as_ptr(), text.len() as i32, &mut size);
+        SelectObject(dc, old);
+    }
+    size.cx
 }
 
 /// Lo que dibuja `draw` en memoria. Con `VEKTOR_SNAP=carpeta` lo guarda además para verlo.

@@ -22,6 +22,8 @@ function Get-Entry { Get-ItemProperty $apps -ErrorAction SilentlyContinue | Wher
 Assert 'instala' ((Invoke-Setup $setup '/TASKS=startup') -eq 0)
 Assert 'el programa está en su carpeta' (Test-Path $exe)
 Assert 'la versión del archivo' ((Get-Item $exe).VersionInfo.ProductVersion -eq $Version)
+$bytes = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($exe))
+Assert 'no necesita el paquete de Visual C++' (-not $bytes.Contains('VCRUNTIME140'))
 Assert 'el acceso del menú Inicio' (Test-Path $menu)
 Assert 'aparece en Aplicaciones instaladas' ((Get-Entry).DisplayVersion -eq $Version)
 Assert 'arranca con Windows' ((Get-ItemProperty $run).Vektor -eq "`"$exe`" --background")

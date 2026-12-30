@@ -14,8 +14,22 @@ enum Pick {
     Zone,
 }
 
-/// En el orden de los botones. Las teclas 1, 2 y 3 los eligen.
-const PICKS: [(Pick, &str); 3] = [(Pick::Screen, "1  Pantalla"), (Pick::Window, "2  Ventana"), (Pick::Zone, "3  Zona")];
+/// Trazos en una cuadrícula de 18×18.
+type Icon = &'static [&'static [[f32; 2]]];
+
+const SCREEN: Icon = &[&[[2.0, 3.0], [16.0, 3.0], [16.0, 12.0], [2.0, 12.0], [2.0, 3.0]], &[[9.0, 12.0], [9.0, 15.5]], &[[6.0, 15.5], [12.0, 15.5]]];
+const WINDOW: Icon = &[&[[2.0, 3.0], [16.0, 3.0], [16.0, 15.0], [2.0, 15.0], [2.0, 3.0]], &[[2.0, 6.7], [16.0, 6.7]]];
+const ZONE: Icon = &[
+    &[[2.5, 6.0], [2.5, 2.5], [6.0, 2.5]],
+    &[[12.0, 2.5], [15.5, 2.5], [15.5, 6.0]],
+    &[[15.5, 12.0], [15.5, 15.5], [12.0, 15.5]],
+    &[[6.0, 15.5], [2.5, 15.5], [2.5, 12.0]],
+    &[[9.0, 6.5], [9.0, 11.5]],
+    &[[6.5, 9.0], [11.5, 9.0]],
+];
+
+/// En el orden de los botones. Las teclas 1, 2 y 3 también los eligen.
+const PICKS: [(Pick, &str, Icon); 3] = [(Pick::Screen, "Pantalla", SCREEN), (Pick::Window, "Ventana", WINDOW), (Pick::Zone, "Zona", ZONE)];
 
 struct Picker {
     w: i32,
@@ -225,7 +239,7 @@ unsafe fn paint(mem: HDC, p: &Picker) {
         }
         panel(mem, p.bar, 0x002a_211e, 0x0050_433d, 14.0 * p.scale);
         let face = font(14.0 * p.scale, true);
-        for (i, (pick, name)) in PICKS.into_iter().enumerate() {
+        for (i, (pick, name, icon)) in PICKS.into_iter().enumerate() {
             let r = p.button(i);
             let fill = if pick == p.pick {
                 ACCENT
@@ -235,9 +249,33 @@ unsafe fn paint(mem: HDC, p: &Picker) {
                 0x002a_211e
             };
             panel(mem, r, fill, fill, 9.0 * p.scale);
-            label(mem, r, name, face, 0x00ff_ffff);
+            // Icono y texto, centrados juntos.
+            let (side, gap) = ((18.0 * p.scale) as i32, (8.0 * p.scale) as i32);
+            let x = (r[0] + r[2] - side - gap - gdi::width(mem, name, face)) / 2;
+            draw_icon(mem, icon, [x, (r[1] + r[3] - side) / 2, side]);
+            let text = x + side + gap;
+            label(mem, [text, r[1], text + gdi::width(mem, name, face), r[3]], name, face, 0x00ff_ffff);
         }
         DeleteObject(face);
+    }
+}
+
+/// # Safety
+/// `mem` debe ser un DC válido.
+unsafe fn draw_icon(mem: HDC, icon: Icon, at: [i32; 3]) {
+    // SAFETY: lo garantiza quien llama; el lápiz se libera tras quitarlo del DC.
+    unsafe {
+        gdi::smooth(mem, at, |dc, big| {
+            let k = big as f32 / 18.0;
+            let pen = CreatePen(PS_SOLID, (1.6 * k) as i32, 0x00ff_ffff);
+            let old = SelectObject(dc, pen);
+            for stroke in icon {
+                let points: Vec<POINT> = stroke.iter().map(|p| POINT { x: (p[0] * k) as i32, y: (p[1] * k) as i32 }).collect();
+                Polyline(dc, points.as_ptr(), points.len() as i32);
+            }
+            SelectObject(dc, old);
+            DeleteObject(pen);
+        });
     }
 }
 

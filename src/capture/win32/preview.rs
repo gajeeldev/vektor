@@ -318,48 +318,36 @@ unsafe fn paint(mem: HDC, p: &Preview) {
 /// # Safety
 /// `mem` debe ser un DC válido.
 unsafe fn badge(mem: HDC, [l, t, r, b]: [i32; 4], scale: f32, k: f32) {
-    // GDI no suaviza bordes: se dibuja cuatro veces más grande y se reduce.
-    const FINE: i32 = 4;
     let side = (84.0 * scale) as i32;
-    let (x, y) = ((l + r - side) / 2, (t + b - side) / 2);
     let shade = Bitmap::new(1, 1, &[0; 4]);
-    let big = side * FINE;
-    let canvas = Bitmap::new(big, big, &vec![0; (big * big * 4) as usize]);
     // SAFETY: lo garantiza quien llama; el lápiz se libera tras quitarlo del DC.
     unsafe {
         let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: (150.0 * k) as u8, AlphaFormat: 0 };
         AlphaBlend(mem, l, t, r - l, b - t, shade.dc, 0, 0, 1, 1, blend);
-        for (to, from, [dx, dy, dw], [sx, sy, sw]) in
-            [(canvas.dc, mem, [0, 0, big], [x, y, side]), (mem, canvas.dc, [x, y, side], [0, 0, big])]
-        {
-            if to == mem {
-                // Crece pasándose un poco y vuelve; el trazo empieza cuando el círculo ya se ve.
-                let grow = (1.0 + 1.9 * (k - 1.0).powi(3) + 0.9 * (k - 1.0).powi(2)).max(0.0);
-                let radius = big as f32 * 0.42 * grow;
-                let c = big as f32 / 2.0;
-                let at = |v: f32| (c + v) as i32;
-                panel(canvas.dc, [at(-radius), at(-radius), at(radius), at(radius)], GOOD, GOOD, radius * 2.0);
-                let pen = CreatePen(PS_SOLID, (radius * 0.2) as i32, 0x00ff_ffff);
-                let old = SelectObject(canvas.dc, pen);
-                let drawn = ((k - 0.3) / 0.7).clamp(0.0, 1.0) * 3.0;
-                if drawn > 0.0 {
-                    // Un tercio del recorrido baja y dos tercios suben.
-                    let leg = |a: [f32; 2], b: [f32; 2], f: f32| [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
-                    let (p, q, s) = ([-0.42, 0.04], [-0.12, 0.34], [0.44, -0.3]);
-                    let line = |v: [f32; 2]| LineTo(canvas.dc, at(v[0] * radius), at(v[1] * radius));
-                    MoveToEx(canvas.dc, at(p[0] * radius), at(p[1] * radius), null_mut());
-                    line(leg(p, q, drawn.min(1.0)));
-                    if drawn > 1.0 {
-                        line(leg(q, s, (drawn - 1.0) / 2.0));
-                    }
-                }
-                SelectObject(canvas.dc, old);
-                DeleteObject(pen);
+        gdi::smooth(mem, [(l + r - side) / 2, (t + b - side) / 2, side], |dc, big| {
+            // Crece pasándose un poco y vuelve; el trazo empieza cuando el círculo ya se ve.
+            let grow = (1.0 + 1.9 * (k - 1.0).powi(3) + 0.9 * (k - 1.0).powi(2)).max(0.0);
+            let radius = big as f32 * 0.42 * grow;
+            let at = |v: f32| (big as f32 / 2.0 + v) as i32;
+            panel(dc, [at(-radius), at(-radius), at(radius), at(radius)], GOOD, GOOD, radius * 2.0);
+            let drawn = ((k - 0.3) / 0.7).clamp(0.0, 1.0) * 3.0;
+            if drawn == 0.0 {
+                return;
             }
-            SetStretchBltMode(to, HALFTONE);
-            SetBrushOrgEx(to, 0, 0, null_mut());
-            StretchBlt(to, dx, dy, dw, dw, from, sx, sy, sw, sw, SRCCOPY);
-        }
+            let pen = CreatePen(PS_SOLID, (radius * 0.2) as i32, 0x00ff_ffff);
+            let old = SelectObject(dc, pen);
+            // Un tercio del recorrido baja y dos tercios suben.
+            let leg = |a: [f32; 2], b: [f32; 2], f: f32| [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+            let line = |v: [f32; 2]| LineTo(dc, at(v[0] * radius), at(v[1] * radius));
+            let (p, q, s) = ([-0.42, 0.04], [-0.12, 0.34], [0.44, -0.3]);
+            MoveToEx(dc, at(p[0] * radius), at(p[1] * radius), null_mut());
+            line(leg(p, q, drawn.min(1.0)));
+            if drawn > 1.0 {
+                line(leg(q, s, (drawn - 1.0) / 2.0));
+            }
+            SelectObject(dc, old);
+            DeleteObject(pen);
+        });
     }
 }
 

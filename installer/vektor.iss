@@ -59,7 +59,8 @@ Root: HKA; Subkey: "Software\Vektor"; Flags: uninsdeletekey
 Root: HKA; Subkey: "{#Capabilities}"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Vektor"
 Root: HKA; Subkey: "{#Capabilities}"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Visor de imágenes y video, anotación rápida y capturas de pantalla"
 Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "Vektor"; ValueData: "{#Capabilities}"; Flags: uninsdeletevalue
-#dim Types[10] {"png", "jpg", "jpeg", "webp", "gif", "bmp", "mp4", "mkv", "webm", ""}
+; Los mismos que src/core/folder.rs.
+#dim Types[12] {"png", "jpg", "jpeg", "webp", "gif", "bmp", "mp4", "m4v", "mov", "mkv", "webm", ""}
 #define I
 #sub Association
 Root: HKA; Subkey: "{#Capabilities}\FileAssociations"; ValueType: string; ValueName: ".{#Types[I]}"; ValueData: "Vektor.Media"
