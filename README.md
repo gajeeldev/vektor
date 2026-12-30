@@ -36,13 +36,12 @@ Solo hay un Vektor a la vez: si ya está abierto, el archivo o la captura se abr
 
 ## Capturar
 
-`Ctrl+Impr Pant` congela la pantalla y muestra tres modos:
+`Ctrl+Impr Pant` congela la pantalla y resalta lo que hay bajo el ratón: la ventana o, sobre el escritorio, la pantalla entera.
 
-| Modo | Tecla | Cómo se usa |
-| --- | --- | --- |
-| Pantalla | `1` | Con una sola pantalla se captura al momento; con varias, clic en la que quieras |
-| Ventana | `2` | Clic en la ventana resaltada |
-| Zona (el inicial) | `3` | Arrastra un rectángulo |
+- **Clic** captura lo resaltado.
+- **Arrastrar** captura la zona que traces.
+
+Los botones de arriba, o las teclas `1`, `2` y `3`, lo limitan a pantallas, ventanas o zonas. Con una sola pantalla, **Pantalla** captura al momento. Pulsar otra vez el mismo botón vuelve al modo automático.
 
 `Esc` o clic derecho cancelan. Al capturar suena un obturador, al volumen del sistema. La captura aparece en miniatura en la esquina inferior derecha:
 

@@ -132,7 +132,11 @@ fn windows() -> Vec<RECT> {
         unsafe {
             // Las que dejan pasar los clics son adornos invisibles de otros programas.
             let through = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT != 0;
-            if !through && IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 {
+            // El escritorio cubre todas las pantallas: ahí se elige la pantalla.
+            let mut class = [0u16; 16];
+            let n = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32) as usize;
+            let desktop = ["Progman", "WorkerW"].iter().any(|c| c.encode_utf16().eq(class[..n].iter().copied()));
+            if !through && !desktop && IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 {
                 (*(out as *mut Vec<RECT>)).extend(frame_of(hwnd));
             }
         }
@@ -289,7 +293,7 @@ mod tests {
             assert_eq!((screen.w, screen.h), (full.w, full.h));
         }
         let (x, y) = (full.w as i32 / 2, full.h as i32 / 2);
-        let over = pick(vec![(WM_KEYDOWN, 0x32, 0, 0), (WM_MOUSEMOVE, 0, x, y), down(x, y)]).unwrap();
+        let over = pick(vec![(WM_MOUSEMOVE, 0, x, y), down(x, y), (WM_LBUTTONUP, 0, x, y)]).unwrap();
         assert!(over.w <= full.w && over.h <= full.h && over.w > 20);
         println!("pantalla {}x{}, activa {}x{}, elegida {}x{}", full.w, full.h, window.w, window.h, over.w, over.h);
     }

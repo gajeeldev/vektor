@@ -1,4 +1,5 @@
-//! El selector: congela la pantalla y deja elegir una pantalla, una ventana o una zona.
+//! El selector: congela la pantalla y resalta lo que hay bajo el ratón. Un clic lo captura y
+//! arrastrar captura una zona. Los botones lo limitan a pantallas, ventanas o zonas.
 
 use std::cell::RefCell;
 
@@ -9,6 +10,8 @@ use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Pick {
+    /// La ventana bajo el ratón, o la pantalla si no hay ninguna; arrastrando, una zona.
+    Auto,
     Screen,
     Window,
     Zone,
@@ -62,26 +65,51 @@ impl Picker {
 
     fn button_at(&self, p: POINT) -> Option<usize> { (0..3).find(|&i| inside(self.button(i), p)) }
 
-    /// Lo que se capturaría ahora mismo.
-    fn target(&self) -> Option<[i32; 4]> {
-        let c = self.cursor;
-        if let Some(s) = self.start {
-            return Some([s.x.min(c.x), s.y.min(c.y), s.x.max(c.x), s.y.max(c.y)]);
-        }
-        if inside(self.bar, c) {
-            return None;
-        }
-        let from = match self.pick {
-            Pick::Screen => &self.screens,
-            Pick::Window => &self.windows,
-            Pick::Zone => return None,
-        };
-        from.iter().copied().find(|r| inside(*r, c))
+    /// Si se está arrastrando una zona, y no solo haciendo clic con pulso.
+    fn dragging(&self) -> bool {
+        let far = |s: POINT| (s.x - self.cursor.x).abs() > 3 || (s.y - self.cursor.y).abs() > 3;
+        matches!(self.pick, Pick::Auto | Pick::Zone) && self.start.is_some_and(far)
     }
 
-    /// Cambia de modo. Con una sola pantalla no hay nada más que elegir: `true` si ya está.
+    /// Lo que se capturaría ahora mismo, y a qué botón corresponde.
+    fn found(&self) -> Option<(Pick, [i32; 4])> {
+        let c = self.cursor;
+        if let Some(s) = self.start.filter(|_| self.dragging()) {
+            return Some((Pick::Zone, [s.x.min(c.x), s.y.min(c.y), s.x.max(c.x), s.y.max(c.y)]));
+        }
+        if self.start.is_none() && inside(self.bar, c) {
+            return None;
+        }
+        let at = |kind: Pick, list: &[[i32; 4]]| list.iter().find(|r| inside(**r, c)).map(|r| (kind, *r));
+        match self.pick {
+            Pick::Auto => at(Pick::Window, &self.windows).or_else(|| at(Pick::Screen, &self.screens)),
+            Pick::Screen => at(Pick::Screen, &self.screens),
+            Pick::Window => at(Pick::Window, &self.windows),
+            Pick::Zone => None,
+        }
+    }
+
+    fn target(&self) -> Option<[i32; 4]> { self.found().map(|(_, r)| r) }
+
+    /// Suelta el botón del ratón: `true` si ya hay algo elegido.
+    fn release(&mut self) -> bool {
+        if self.start.is_some() {
+            // Una zona de un par de píxeles de ancho es un resbalón: se puede volver a intentar.
+            self.result = self.target().filter(|r| r[2] - r[0] > 3 && r[3] - r[1] > 3);
+            self.start = None;
+        }
+        self.result.is_some()
+    }
+
+    /// Las guías que cruzan la pantalla por el ratón, donde se puede trazar una zona.
+    fn guides(&self) -> bool {
+        matches!(self.pick, Pick::Auto | Pick::Zone) && (self.start.is_some() || !inside(self.bar, self.cursor))
+    }
+
+    /// Fija un modo, o vuelve al automático si ya estaba fijado. Con una sola pantalla no hay nada más que elegir: `true` si ya está.
     fn choose(&mut self, i: usize) -> bool {
-        self.pick = PICKS[i].0;
+        let pick = PICKS[i].0;
+        self.pick = if self.pick == pick { Pick::Auto } else { pick };
         self.start = None;
         if self.pick == Pick::Screen && self.screens.len() == 1 {
             self.result = Some(self.screens[0]);
@@ -109,7 +137,7 @@ pub fn select(screen: &Screen, screens: Vec<[i32; 4]>, windows: Vec<[i32; 4]>) -
         h: screen.h,
         bright: Bitmap::new(screen.w, screen.h, &screen.bgra),
         dim: Bitmap::new(screen.w, screen.h, &dimmed),
-        pick: Pick::Zone,
+        pick: Pick::Auto,
         screens,
         windows,
         scale,
@@ -146,12 +174,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     if let Some(i) = p.button_at(p.cursor) {
                         return (p.choose(i), false);
                     }
-                    if p.pick == Pick::Zone {
-                        p.start = (!inside(p.bar, p.cursor)).then_some(p.cursor);
-                        return (false, p.start.is_some());
-                    }
-                    p.result = p.target();
-                    (p.result.is_some(), false)
+                    p.start = (!inside(p.bar, p.cursor)).then_some(p.cursor);
+                    (false, p.start.is_some())
                 })
                 .unwrap_or((true, false));
                 if drag {
@@ -163,7 +187,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 let changed = with(|p| {
                     let before = (p.target(), p.button_at(p.cursor));
                     p.cursor = gdi::point(lp);
-                    before != (p.target(), p.button_at(p.cursor))
+                    p.guides() || before != (p.target(), p.button_at(p.cursor))
                 });
                 if changed == Some(true) {
                     InvalidateRect(hwnd, null(), 0);
@@ -171,16 +195,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             WM_LBUTTONUP => {
                 let done = with(|p| {
-                    if p.start.is_none() {
-                        return false;
-                    }
                     p.cursor = gdi::point(lp);
-                    p.result = p.target().filter(|r| r[2] - r[0] > 3 && r[3] - r[1] > 3);
-                    p.start = None;
-                    p.result.is_some()
+                    p.release()
                 });
                 ReleaseCapture();
-                // Un clic sin arrastrar no elige nada: se puede volver a intentar.
                 if done == Some(true) { DestroyWindow(hwnd) } else { InvalidateRect(hwnd, null(), 0) };
             }
             WM_RBUTTONDOWN => {
@@ -195,8 +213,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 if done == Some(true) { DestroyWindow(hwnd) } else { InvalidateRect(hwnd, null(), 0) };
             }
             WM_SETCURSOR => {
-                let arrow = with(|p| p.pick != Pick::Zone || (p.start.is_none() && inside(p.bar, p.cursor)));
-                SetCursor(LoadCursorW(null_mut(), if arrow == Some(true) { IDC_HAND } else { IDC_CROSS }));
+                let cross = with(|p| p.guides());
+                SetCursor(LoadCursorW(null_mut(), if cross == Some(true) { IDC_CROSS } else { IDC_HAND }));
                 return 1;
             }
             WM_ERASEBKGND => return 1,
@@ -234,14 +252,27 @@ unsafe fn paint(mem: HDC, p: &Picker) {
             label(mem, [x, y, x + w, y + h], &format!("{} × {}", r - l, b - t), size, 0x00ff_ffff);
             DeleteObject(size);
         }
+        if p.guides() {
+            let pen = CreatePen(PS_DOT, 1, 0x00ff_ffff);
+            let old = SelectObject(mem, pen);
+            SetBkMode(mem, OPAQUE as i32);
+            SetBkColor(mem, 0x0040_4040);
+            for line in [[POINT { x: 0, y: p.cursor.y }, POINT { x: p.w, y: p.cursor.y }], [POINT { x: p.cursor.x, y: 0 }, POINT { x: p.cursor.x, y: p.h }]] {
+                Polyline(mem, line.as_ptr(), 2);
+            }
+            SelectObject(mem, old);
+            DeleteObject(pen);
+        }
         if p.start.is_some() {
             return;
         }
+        // En automático se ilumina el botón de lo que está resaltado.
+        let lit = if p.pick == Pick::Auto { p.found().map(|(kind, _)| kind) } else { Some(p.pick) };
         panel(mem, p.bar, 0x002a_211e, 0x0050_433d, 14.0 * p.scale);
         let face = font(14.0 * p.scale, true);
         for (i, (pick, name, icon)) in PICKS.into_iter().enumerate() {
             let r = p.button(i);
-            let fill = if pick == p.pick {
+            let fill = if Some(pick) == lit {
                 ACCENT
             } else if inside(r, p.cursor) {
                 0x0050_433d
@@ -291,7 +322,7 @@ mod tests {
             h: 500,
             bright: Bitmap::new(900, 500, &bgra),
             dim: Bitmap::new(900, 500, &dim),
-            pick: Pick::Zone,
+            pick: Pick::Auto,
             screens: vec![[0, 0, 450, 500], [450, 0, 900, 500]],
             windows: vec![[100, 150, 500, 400], [50, 100, 800, 480]],
             scale: 1.0,
@@ -305,6 +336,7 @@ mod tests {
     #[test]
     fn targets_follow_the_mode() {
         let mut p = picker();
+        assert!(!p.choose(2));
         assert_eq!(p.target(), None, "sin arrastrar no hay zona");
         p.start = Some(POINT { x: 350, y: 120 });
         assert_eq!(p.target(), Some([300, 120, 350, 300]));
@@ -317,16 +349,38 @@ mod tests {
         p.cursor = POINT { x: 300, y: 40 };
         assert_eq!((p.target(), p.button_at(p.cursor)), (None, Some(0)), "los botones no se capturan");
         p.screens.truncate(1);
+        p.pick = Pick::Auto;
         assert!(p.choose(0) && p.result == Some([0, 0, 450, 500]));
     }
 
     #[test]
-    fn paints_the_target_bright() {
+    fn by_itself_it_follows_the_mouse() {
         let mut p = picker();
+        assert_eq!(p.target(), Some([100, 150, 500, 400]), "la ventana de delante");
+        p.cursor = POINT { x: 20, y: 20 };
+        assert_eq!(p.target(), Some([0, 0, 450, 500]), "sin ventana, la pantalla");
+        // Un clic con pulso captura lo resaltado.
+        p.start = Some(POINT { x: 22, y: 19 });
+        assert!(p.release() && p.result == Some([0, 0, 450, 500]));
+        // Arrastrar captura la zona, aunque empiece sobre una ventana.
+        p.start = Some(POINT { x: 300, y: 300 });
+        p.cursor = POINT { x: 340, y: 380 };
+        assert!(p.release() && p.result == Some([300, 300, 340, 380]));
+        // Una raya no es una zona.
+        p.start = Some(POINT { x: 300, y: 300 });
+        p.cursor = POINT { x: 340, y: 301 };
+        assert!(!p.release() && p.start.is_none());
         p.choose(1);
+        p.choose(1);
+        assert!(p.pick == Pick::Auto, "pulsar otra vez vuelve al automático");
+    }
+
+    #[test]
+    fn paints_the_target_bright() {
+        let p = picker();
         // SAFETY: `paint` recibe el DC que crea `drawn`.
         let img = gdi::drawn(p.w, p.h, |dc| unsafe { paint(dc, &p) }, "select");
         let at = |x: usize, y: usize| img.rgba[(y * 900 + x) * 4 + 2];
-        assert_eq!((at(300, 300), at(700, 450)), (200, 100));
+        assert_eq!((at(320, 320), at(700, 450)), (200, 100));
     }
 }
